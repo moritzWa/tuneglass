@@ -1,0 +1,43 @@
+# Tuneglass
+
+A small native macOS overlay for Spotify, with the same glass styling as Clipglass and Timeglass.
+
+1. Press **Option+Space** (or click the Dock icon) to open the panel.
+2. See what is playing, skip, pause, seek, shuffle or like the track.
+3. Type to search your playlists, or pick one of your five most recently used and press **Enter** to play it.
+
+**Esc** clears the search, then hides the panel. Clicking another app hides it too.
+
+| Key | Action |
+| --- | --- |
+| Left / Right | Previous / next track (when the search box is empty) |
+| Space | Play / pause (when the search box is empty) |
+| Up / Down, Enter | Pick and play a playlist |
+| Esc | Clear search, then hide |
+
+## How it works
+
+- Playback and playlists use the Spotify Web API. It controls whichever Spotify device is active; if none is, Tuneglass launches the Spotify app and starts there.
+- Sign in once with Spotify (OAuth with PKCE, no client secret). Tokens are stored in the macOS Keychain.
+- Spotify requires Premium for playback control, and for the app owner's developer account.
+- "Recent" playlists are the ones you last played from Tuneglass or any other Spotify app, then your recently played history, then the rest of your library. Liked Songs is included.
+- Album and playlist covers come from Spotify and are cached in `~/Library/Caches/com.moritz.tuneglass`.
+- Playback state is polled every 3 seconds while the panel is open, and not at all while it is hidden.
+
+The Spotify code sits behind the `MusicService` protocol in `Sources/Service.swift`, so a second source such as SoundCloud can be added later.
+
+## Build
+
+```sh
+sh scripts/test.sh            # model tests
+sh scripts/build.sh --release # build/tuneglass
+sh scripts/install.sh         # package, sign and install /Applications/Tuneglass.app
+```
+
+Needs macOS 26 (Liquid Glass) and the Xcode command line tools. `TUNEGLASS_FIXTURE=1` launches with fake data and no Spotify, for layout checks.
+
+`mockup/index.html` is the original clickable HTML design.
+
+## Spotify app
+
+The developer app "Tuneglass" lives in the owner's Spotify developer dashboard. Client ID `8028a16d61874a97ad198b8a9ea4bf00`, redirect URI `tuneglass://callback`, Personal tier (the owner plus up to five users added under User Management).

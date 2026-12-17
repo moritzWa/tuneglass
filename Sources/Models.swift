@@ -1,0 +1,226 @@
+import Foundation
+
+enum Config {
+    static let clientID = "8028a16d61874a97ad198b8a9ea4bf00"
+    static let redirectScheme = "tuneglass"
+    static let redirectURI = "tuneglass://callback"
+    static let scopes = [
+        "user-read-playback-state", "user-modify-playback-state", "user-read-currently-playing",
+        "user-read-recently-played", "playlist-read-private", "playlist-read-collaborative",
+        "user-library-read", "user-library-modify",
+    ].joined(separator: " ")
+}
+
+struct SpotifyImage: Codable, Hashable {
+    let url: String
+    let width: Int?
+    let height: Int?
+}
+
+/// Smallest image that is at least `pixels` wide; otherwise the largest one.
+func bestImage(_ images: [SpotifyImage]?, pixels: Int) -> URL? {
+    guard let images, !images.isEmpty else { return nil }
+    let sized = images.filter { $0.width != nil }.sorted { ($0.width ?? 0) < ($1.width ?? 0) }
+    if let fit = sized.first(where: { ($0.width ?? 0) >= pixels }) { return URL(string: fit.url) }
+    return URL(string: (sized.last ?? images[0]).url)
+}
+
+struct SpotifyArtist: Decodable { let name: String }
+struct SpotifyAlbum: Decodable {
+    let name: String?
+    let images: [SpotifyImage]?
+}
+struct SpotifyShow: Decodable {
+    let name: String?
+    let publisher: String?
+    let images: [SpotifyImage]?
+}
+
+struct SpotifyTrack: Decodable {
+    let uri: String
+    let name: String
+    let durationMs: Int?
+    let artists: [SpotifyArtist]?
+    let album: SpotifyAlbum?
+    let show: SpotifyShow?
+    let images: [SpotifyImage]?
+
+    var artistLine: String {
+        if let artists, !artists.isEmpty { return artists.map(\.name).joined(separator: ", ") }
+        return show?.publisher ?? show?.name ?? ""
+    }
+    func artURL(pixels: Int) -> URL? {
+        bestImage(album?.images ?? images ?? show?.images, pixels: pixels)
+    }
+}
+
+struct PlayContext: Decodable {
+    let type: String
+    let uri: String
+}
+
+struct SpotifyDevice: Decodable {
+    let id: String?
+    let name: String
+    let type: String
+    let isActive: Bool
+}
+
+struct PlaybackState: Decodable {
+    let isPlaying: Bool
+    let progressMs: Int?
+    let item: SpotifyTrack?
+    let context: PlayContext?
+    let shuffleState: Bool?
+    let device: SpotifyDevice?
+}
+
+struct DevicesResponse: Decodable { let devices: [SpotifyDevice] }
+
+struct Lossy<T: Decodable>: Decodable {
+    let value: T?
+    init(from decoder: Decoder) throws { value = try? T(from: decoder) }
+}
+
+struct Page<T: Decodable>: Decodable {
+    let items: [Lossy<T>]
+    let next: String?
+    let total: Int?
+}
+
+struct CountBox: Decodable { let total: Int? }
+
+/// February 2026 renamed playlist `tracks` to `items`; both are accepted.
+struct PlaylistSummary: Decodable {
+    let id: String
+    let name: String
+    let uri: String
+    let images: [SpotifyImage]?
+    let items: CountBox?
+    let tracks: CountBox?
+    var count: Int? { items?.total ?? tracks?.total }
+}
+
+struct HistoryItem: Decodable { let context: PlayContext? }
+struct HistoryPage: Decodable { let items: [HistoryItem] }
+struct MeResponse: Decodable { let id: String }
+struct SavedTrack: Decodable { let track: SpotifyTrack? }
+struct SavedTracksPage: Decodable {
+    let items: [Lossy<SavedTrack>]
+    let total: Int?
+}
+
+struct MusicCollection: Identifiable, Codable, Hashable {
+    enum Kind: String, Codable { case playlist, liked }
+    let id: String
+    var name: String
+    var kind: Kind
+    var imageURL: String?
+    var count: Int?
+}
+
+extension MusicCollection {
+    init(_ p: PlaylistSummary) {
+        self.init(id: p.uri, name: p.name, kind: .playlist,
+                  imageURL: bestImage(p.images, pixels: 128)?.absoluteString, count: p.count)
+    }
+}
+
+struct NowPlaying: Equatable {
+    var uri: String
+    var title: String
+    var artist: String
+    var artURL: URL?
+    var durationMs: Int
+    var isPlaying: Bool
+    var shuffle: Bool
+    var contextURI: String?
+    var deviceName: String?
+    var baseProgressMs: Int
+    var baseDate: Date
+
+    func progressMs(at date: Date) -> Int {
+        guard isPlaying else { return min(baseProgressMs, durationMs) }
+        let elapsed = Int(date.timeIntervalSince(baseDate) * 1000)
+        return max(0, min(baseProgressMs + elapsed, durationMs))
+    }
+
+    init?(_ s: PlaybackState, now: Date = Date()) {
+        guard let item = s.item else { return nil }
+        uri = item.uri
+        title = item.name
+        artist = item.artistLine
+        artURL = item.artURL(pixels: 192)
+        durationMs = max(item.durationMs ?? 0, 1)
+        isPlaying = s.isPlaying
+        shuffle = s.shuffleState ?? false
+        contextURI = s.context?.uri
+        deviceName = s.device?.name
+        baseProgressMs = s.progressMs ?? 0
+        baseDate = now
+    }
+}
+
+enum Recents {
+    static func record(_ uri: String, in list: [String], limit: Int = 40) -> [String] {
+        Array(([uri] + list.filter { $0 != uri }).prefix(limit))
+    }
+
+    static func isPlayableContext(_ uri: String) -> Bool {
+        uri.hasPrefix("spotify:playlist:") || uri.hasSuffix(":collection")
+    }
+
+    /// Newest-first unique playlist / Liked Songs contexts from the recently played history.
+    static func seeds(from history: [HistoryItem]) -> [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for item in history {
+            guard let uri = item.context?.uri, isPlayableContext(uri), seen.insert(uri).inserted else { continue }
+            out.append(uri)
+        }
+        return out
+    }
+
+    /// Locally used first, then Spotify's recently played, then the rest of the library.
+    static func order(all: [MusicCollection], mru: [String], seeded: [String]) -> [MusicCollection] {
+        let byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var seen = Set<String>()
+        var out: [MusicCollection] = []
+        for id in mru + seeded + all.map(\.id) {
+            if let c = byID[id], seen.insert(id).inserted { out.append(c) }
+        }
+        return out
+    }
+
+    static func matching(_ list: [MusicCollection], query: String) -> [MusicCollection] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return list }
+        return list.filter { $0.name.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+    }
+}
+
+enum SpotifyError: Error, LocalizedError {
+    case notSignedIn
+    case noDevice
+    case premiumRequired
+    case rateLimited(Int)
+    case authFailed(String)
+    case http(Int, String)
+
+    var errorDescription: String? {
+        switch self {
+        case .notSignedIn: return "Not signed in to Spotify"
+        case .noDevice: return "Open Spotify to play"
+        case .premiumRequired: return "Spotify Premium is required"
+        case .rateLimited: return "Spotify is busy, try again"
+        case .authFailed(let m): return m
+        case .http(let code, let m): return m.isEmpty ? "Spotify error \(code)" : m
+        }
+    }
+}
+
+let spotifyDecoder: JSONDecoder = {
+    let d = JSONDecoder()
+    d.keyDecodingStrategy = .convertFromSnakeCase
+    return d
+}()

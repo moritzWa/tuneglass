@@ -1,0 +1,260 @@
+import AppKit
+import Foundation
+
+@MainActor
+final class PlayerModel: ObservableObject {
+    enum Phase { case signedOut, signingIn, ready }
+
+    @Published var phase: Phase
+    @Published var nowPlaying: NowPlaying?
+    @Published var collections: [MusicCollection] = []
+    @Published var filter = "" { didSet { selection = 0 } }
+    @Published var selection = 0
+    @Published var liked = false
+    @Published var message: String?
+    @Published var focusToken = 0
+
+    let auth: SpotifyAuth
+    private let service: MusicService
+    private var seeded: [String] = []
+    private var mru: [String] = UserDefaults.standard.stringArray(forKey: "recentContexts") ?? [] {
+        didSet { UserDefaults.standard.set(mru, forKey: "recentContexts") }
+    }
+    private var poll: Task<Void, Never>?
+    private var quietUntil = Date.distantPast
+    private var lastLibraryLoad = Date.distantPast
+    private var likedCache: [String: Bool] = [:]
+    private var messageTask: Task<Void, Never>?
+    var onSignedIn: (() -> Void)?
+
+    static let rowLimit = 5
+
+    init(auth: SpotifyAuth, service: MusicService, fixture: Bool) {
+        self.auth = auth
+        self.service = service
+        phase = (fixture || auth.isSignedIn) ? .ready : .signedOut
+        collections = Self.cachedCollections()
+    }
+
+    var ordered: [MusicCollection] { Recents.order(all: collections, mru: mru, seeded: seeded) }
+
+    var visible: [MusicCollection] {
+        let q = filter.trimmingCharacters(in: .whitespaces)
+        let list = q.isEmpty ? ordered : Recents.matching(ordered, query: q)
+        return Array(list.prefix(Self.rowLimit))
+    }
+
+    var currentContextURI: String? { nowPlaying?.contextURI }
+
+    var fromLine: String {
+        guard let np = nowPlaying else { return "Nothing playing" }
+        if let ctx = np.contextURI, let c = collections.first(where: { $0.id == ctx }) {
+            return np.isPlaying ? "Playing from \(c.name)" : "Paused in \(c.name)"
+        }
+        if !np.isPlaying { return "Paused" }
+        return np.deviceName.map { "Playing on \($0)" } ?? "Playing"
+    }
+
+    // MARK: lifecycle
+
+    func panelDidShow() {
+        focusToken += 1
+        filter = ""
+        guard phase == .ready else { return }
+        startPolling()
+        Task { await refreshLibraryIfNeeded() }
+    }
+
+    func panelDidHide() {
+        poll?.cancel()
+        poll = nil
+    }
+
+    private func startPolling() {
+        poll?.cancel()
+        poll = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.refreshPlayback()
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+            }
+        }
+    }
+
+    func refreshPlayback() async {
+        guard Date() >= quietUntil else { return }
+        do {
+            let state = try await service.playbackState()
+            guard Date() >= quietUntil else { return }
+            apply(state)
+        } catch { handle(error, quiet: true) }
+    }
+
+    private func apply(_ state: PlaybackState?) {
+        guard let state, let np = NowPlaying(state) else {
+            nowPlaying = nil
+            return
+        }
+        let trackChanged = nowPlaying?.uri != np.uri
+        nowPlaying = np
+        if let ctx = np.contextURI, Recents.isPlayableContext(ctx), mru.first != ctx { mru = Recents.record(ctx, in: mru) }
+        if trackChanged { Task { await refreshLiked(np.uri) } }
+    }
+
+    private func refreshLiked(_ uri: String) async {
+        if let cached = likedCache[uri] { liked = cached; return }
+        liked = false
+        guard uri.hasPrefix("spotify:track:"), let v = try? await service.isLiked(uri: uri) else { return }
+        likedCache[uri] = v
+        if nowPlaying?.uri == uri { liked = v }
+    }
+
+    func refreshLibraryIfNeeded() async {
+        guard Date().timeIntervalSince(lastLibraryLoad) > 600 else { return }
+        do {
+            let all = try await service.collections()
+            collections = all
+            lastLibraryLoad = Date()
+            Self.saveCollections(all)
+            seeded = (try? await service.recentContextURIs()) ?? seeded
+        } catch { handle(error, quiet: true) }
+    }
+
+    // MARK: actions
+
+    private func act(_ optimistic: () -> Void, _ call: @escaping () async throws -> Void) {
+        optimistic()
+        quietUntil = Date().addingTimeInterval(1.2)
+        Task {
+            do { try await call() } catch { handle(error, quiet: false) }
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            quietUntil = .distantPast
+            await refreshPlayback()
+        }
+    }
+
+    func togglePlay() {
+        guard let np = nowPlaying else {
+            if let first = visible.first { play(first) }
+            return
+        }
+        act({ self.nowPlaying?.baseProgressMs = np.progressMs(at: Date()); self.nowPlaying?.baseDate = Date(); self.nowPlaying?.isPlaying.toggle() }) {
+            if np.isPlaying { try await self.service.pause() } else { try await self.service.resume() }
+        }
+    }
+
+    func next() { act({}) { try await self.service.next() } }
+
+    func previous() {
+        guard let np = nowPlaying else { return }
+        if np.progressMs(at: Date()) > 3000 { seek(fraction: 0) } else { act({}) { try await self.service.previous() } }
+    }
+
+    func seek(fraction: Double) {
+        guard let np = nowPlaying else { return }
+        let ms = Int(Double(np.durationMs) * min(max(fraction, 0), 1))
+        act({ self.nowPlaying?.baseProgressMs = ms; self.nowPlaying?.baseDate = Date() }) { try await self.service.seek(ms: ms) }
+    }
+
+    func toggleShuffle() {
+        guard let np = nowPlaying else { return }
+        let on = !np.shuffle
+        act({ self.nowPlaying?.shuffle = on }) { try await self.service.setShuffle(on) }
+    }
+
+    func toggleLike() {
+        guard let np = nowPlaying, np.uri.hasPrefix("spotify:track:") else { return }
+        let on = !liked
+        liked = on
+        likedCache[np.uri] = on
+        Task {
+            do { try await service.setLiked(uri: np.uri, on) } catch {
+                liked = !on
+                likedCache[np.uri] = !on
+                handle(error, quiet: false)
+            }
+        }
+    }
+
+    func play(_ c: MusicCollection) {
+        mru = Recents.record(c.id, in: mru)
+        filter = ""
+        flash("Switching to \(c.name)")
+        act({
+            if var np = self.nowPlaying { np.contextURI = c.id; np.isPlaying = true; np.baseProgressMs = 0; np.baseDate = Date(); self.nowPlaying = np }
+        }) { try await self.service.play(c) }
+    }
+
+    func playSelected() {
+        if phase != .ready { signIn(); return }
+        let v = visible
+        if v.indices.contains(selection) { play(v[selection]) }
+    }
+
+    func moveSelection(_ delta: Int) {
+        let n = visible.count
+        guard n > 0 else { return }
+        selection = min(max(selection + delta, 0), n - 1)
+    }
+
+    // MARK: sign in
+
+    func signIn() {
+        guard phase != .signingIn else { return }
+        phase = .signingIn
+        Task {
+            do {
+                try await auth.signIn()
+                phase = .ready
+                onSignedIn?()
+            } catch {
+                phase = .signedOut
+                if (error as NSError).code != 1 { flash((error as? LocalizedError)?.errorDescription ?? error.localizedDescription) }
+            }
+        }
+    }
+
+    func signOut() {
+        auth.signOut()
+        panelDidHide()
+        nowPlaying = nil
+        phase = .signedOut
+    }
+
+    // MARK: errors and messages
+
+    func flash(_ text: String) {
+        message = text
+        messageTask?.cancel()
+        messageTask = Task {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if !Task.isCancelled { message = nil }
+        }
+    }
+
+    private func handle(_ error: Error, quiet: Bool) {
+        if case SpotifyError.notSignedIn = error { signOut(); return }
+        if case SpotifyError.http(400, _) = error, !auth.isSignedIn { signOut(); return }
+        if quiet {
+            if case SpotifyError.noDevice = error { nowPlaying = nil }
+            return
+        }
+        flash((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+    }
+
+    // MARK: cache
+
+    private static var cacheFile: URL {
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("com.moritz.tuneglass")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("collections.json")
+    }
+
+    private static func cachedCollections() -> [MusicCollection] {
+        guard let data = try? Data(contentsOf: cacheFile) else { return [] }
+        return (try? JSONDecoder().decode([MusicCollection].self, from: data)) ?? []
+    }
+
+    private static func saveCollections(_ all: [MusicCollection]) {
+        if let data = try? JSONEncoder().encode(all) { try? data.write(to: cacheFile) }
+    }
+}
