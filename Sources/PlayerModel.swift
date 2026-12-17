@@ -25,7 +25,8 @@ final class PlayerModel: ObservableObject {
     private var lastLibraryLoad = Date.distantPast
     private var likedCache: [String: Bool] = [:]
     private var messageTask: Task<Void, Never>?
-    var onSignedIn: (() -> Void)?
+    var onNeedsShow: (() -> Void)?
+    var onSignInStarted: (() -> Void)?
 
     static let rowLimit = 5
 
@@ -201,15 +202,16 @@ final class PlayerModel: ObservableObject {
     func signIn() {
         guard phase != .signingIn else { return }
         phase = .signingIn
+        onSignInStarted?()
         Task {
             do {
                 try await auth.signIn()
                 phase = .ready
-                onSignedIn?()
             } catch {
                 phase = .signedOut
                 if (error as NSError).code != 1 { flash((error as? LocalizedError)?.errorDescription ?? error.localizedDescription) }
             }
+            onNeedsShow?()
         }
     }
 

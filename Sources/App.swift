@@ -35,7 +35,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let fixture = ProcessInfo.processInfo.environment["TUNEGLASS_FIXTURE"] == "1"
         let auth = SpotifyAuth()
         model = PlayerModel(auth: auth, service: fixture ? FixtureService() : SpotifyService(auth: auth), fixture: fixture)
-        model.onSignedIn = { [weak self] in self?.show() }
+        model.onNeedsShow = { [weak self] in self?.show() }
+        model.onSignInStarted = { [weak self] in self?.panel.orderOut(nil) }
         makePanel()
         auth.anchor = { [weak self] in self?.panel ?? NSWindow() }
         makeMenu()

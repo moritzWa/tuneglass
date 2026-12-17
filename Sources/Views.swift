@@ -219,7 +219,7 @@ struct PlayerView: View {
                         .font(.system(size: 12)).foregroundStyle(.secondary)
                 }
             }
-            .padding(.top, 10)
+            .padding(.top, 16)
         }
         .onAppear { focused = true }
         .onChange(of: model.focusToken) { _, _ in focused = true }
@@ -242,7 +242,7 @@ struct CollectionRow: View {
                       symbol: c.kind == .liked ? "heart.fill" : "music.note", size: 36, radius: 6)
             VStack(alignment: .leading, spacing: 1) {
                 Text(c.name).font(.system(size: 14, weight: .medium)).lineLimit(1)
-                if let n = c.count { Text("\(n.formatted()) songs").font(.system(size: 12)).foregroundStyle(.secondary) }
+                if let n = c.count { Text("\(n.formatted()) \(n == 1 ? "song" : "songs")").font(.system(size: 12)).foregroundStyle(.secondary) }
             }
             Spacer(minLength: 0)
             if current { EqualizerBars(animating: playing).padding(.trailing, 6) }
@@ -272,7 +272,7 @@ struct SignInView: View {
 
 struct RootView: View {
     @ObservedObject var model: PlayerModel
-    static let size = CGSize(width: 520, height: 556)
+    static let size = CGSize(width: 520, height: 560)
 
     var body: some View {
         Group {
