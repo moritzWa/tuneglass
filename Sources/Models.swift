@@ -244,3 +244,55 @@ let spotifyDecoder: JSONDecoder = {
     d.keyDecodingStrategy = .convertFromSnakeCase
     return d
 }()
+
+/// Finds playlist ids in the Spotify desktop app's local cache. Spotify's Web API hides its own
+/// playlists (Made for You, Radio, Blends, editorial) from apps, but the desktop app caches their ids.
+/// Candidates are only trusted after the API confirms they are in the user's library.
+enum PlaylistCacheScanner {
+    static let needle = Array("spotify:playlist:".utf8)
+
+    static var defaultRoot: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Spotify/PersistentCache")
+    }
+
+    private static func isBase62(_ b: UInt8) -> Bool {
+        (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+    }
+
+    static func ids(in data: Data) -> Set<String> {
+        var out = Set<String>()
+        data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+            guard let base = raw.baseAddress else { return }
+            let n = raw.count
+            var offset = 0
+            while offset < n {
+                let hit = needle.withUnsafeBytes { memmem(base + offset, n - offset, $0.baseAddress, needle.count) }
+                guard let p = hit else { break }
+                let start = base.distance(to: UnsafeRawPointer(p)) + needle.count
+                offset = start
+                guard start + 22 <= n else { break }
+                let id = raw[start..<start + 22]
+                guard id.allSatisfy(isBase62) else { continue }
+                if start + 22 < n, isBase62(raw[start + 22]) { continue }
+                out.insert(String(decoding: id, as: UTF8.self))
+            }
+        }
+        return out
+    }
+
+    /// Scans files that changed since the last scan. `known` maps path to modification time.
+    static func scan(root: URL, known: inout [String: Double]) -> Set<String> {
+        let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
+        guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys) else { return [] }
+        var found = Set<String>()
+        for case let url as URL in walker {
+            guard let v = try? url.resourceValues(forKeys: Set(keys)), v.isRegularFile == true,
+                  let size = v.fileSize, size > 0, size < 400_000_000 else { continue }
+            let mtime = v.contentModificationDate?.timeIntervalSince1970 ?? 0
+            if known[url.path] == mtime { continue }
+            if let data = try? Data(contentsOf: url, options: .alwaysMapped) { found.formUnion(ids(in: data)) }
+            known[url.path] = mtime
+        }
+        return found
+    }
+}

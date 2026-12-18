@@ -43,13 +43,21 @@ final class PlayerModel: ObservableObject {
         collections = Self.cachedCollections()
     }
 
+    private var importing = false
+    private var scannedFiles: [String: Double] = UserDefaults.standard.dictionary(forKey: "scannedFiles") as? [String: Double] ?? [:] {
+        didSet { UserDefaults.standard.set(scannedFiles, forKey: "scannedFiles") }
+    }
+    private var rejected: [String: Double] = UserDefaults.standard.dictionary(forKey: "rejectedPlaylists") as? [String: Double] ?? [:] {
+        didSet { UserDefaults.standard.set(rejected, forKey: "rejectedPlaylists") }
+    }
     private var resolving = Set<String>()
     private var unresolvable = Set<String>()
 
     /// Library playlists plus Spotify-made ones learned from playback, history or a pasted link.
     var everything: [MusicCollection] {
         let known = Set(collections.map(\.id))
-        return collections + extras.filter { !known.contains($0.id) }
+        // Spotify also publishes an auto-generated playlist named Liked Songs; the real one is already listed.
+        return collections + extras.filter { !known.contains($0.id) && $0.name != "Liked Songs" }
     }
 
     var ordered: [MusicCollection] { Recents.order(all: everything, mru: mru, seeded: seeded) }
@@ -138,27 +146,57 @@ final class PlayerModel: ObservableObject {
             seeded = (try? await service.recentContextURIs()) ?? seeded
             for uri in seeded.prefix(8) { learn(uri, announce: false) }
         } catch { handle(error, quiet: true) }
+        await importFromSpotifyApp()
     }
 
     // MARK: Spotify-made playlists
 
     /// Looks up a playlist the library listing does not contain and remembers it.
     func learn(_ uri: String, announce: Bool) {
+        Task { await addExtra(uri, announce: announce) }
+    }
+
+    private func addExtra(_ uri: String, announce: Bool) async {
         guard uri.hasPrefix("spotify:playlist:"), !everything.contains(where: { $0.id == uri }),
               !resolving.contains(uri), !unresolvable.contains(uri) else { return }
         resolving.insert(uri)
-        Task {
-            defer { resolving.remove(uri) }
-            do {
-                guard let c = try await service.resolvePlaylist(uri: uri) else { unresolvable.insert(uri); return }
-                extras.append(c)
-                Self.saveExtras(extras)
-                if announce { flash("Added \(c.name)") }
-            } catch {
-                unresolvable.insert(uri)
-                if announce { flash("Could not open that playlist") }
-            }
+        defer { resolving.remove(uri) }
+        do {
+            guard let c = try await service.resolvePlaylist(uri: uri) else { unresolvable.insert(uri); return }
+            extras.append(c)
+            Self.saveExtras(extras)
+            if announce { flash("Added \(c.name)") }
+        } catch {
+            unresolvable.insert(uri)
+            if announce { flash("Could not open that playlist") }
         }
+    }
+
+    /// Adds the Spotify-made playlists in the user's library by reading ids from the Spotify
+    /// desktop app's cache and confirming each one with the API.
+    func importFromSpotifyApp() async {
+        guard !importing else { return }
+        importing = true
+        defer { importing = false }
+        let known = scannedFiles
+        let scanned = await Task.detached(priority: .utility) { () -> (Set<String>, [String: Double]) in
+            var k = known
+            let ids = PlaylistCacheScanner.scan(root: PlaylistCacheScanner.defaultRoot, known: &k)
+            return (ids, k)
+        }.value
+        let have = Set(everything.map(\.id))
+        let now = Date().timeIntervalSince1970
+        let fresh = scanned.0.filter { id in
+            !have.contains("spotify:playlist:" + id) && (rejected[id] ?? 0) < now - 7 * 86400
+        }.sorted()
+        do {
+            if !fresh.isEmpty {
+                let inLibrary = try await service.playlistsInLibrary(fresh)
+                for id in fresh where !inLibrary.contains(id) { rejected[id] = now }
+                for id in inLibrary.sorted() { await addExtra("spotify:playlist:" + id, announce: false) }
+            }
+            scannedFiles = scanned.1
+        } catch { handle(error, quiet: true) }
     }
 
     // MARK: actions

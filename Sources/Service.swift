@@ -6,6 +6,7 @@ protocol MusicService: AnyObject {
     func collections() async throws -> [MusicCollection]
     func recentContextURIs() async throws -> [String]
     func resolvePlaylist(uri: String) async throws -> MusicCollection?
+    func playlistsInLibrary(_ ids: [String]) async throws -> Set<String>
     func play(_ c: MusicCollection) async throws
     func resume() async throws
     func pause() async throws
@@ -102,6 +103,20 @@ final class SpotifyService: MusicService {
         guard let id = uri.split(separator: ":").last else { return nil }
         let p: PlaylistSummary = try await get("/playlists/\(id)", query: ["fields": "id,name,uri,images,items(total),tracks(total),owner(display_name)"])
         return MusicCollection(p, showOwner: true)
+    }
+
+    /// Which of these playlist ids the user has saved (including Spotify-made ones the listing hides).
+    func playlistsInLibrary(_ ids: [String]) async throws -> Set<String> {
+        var out = Set<String>()
+        var i = 0
+        while i < ids.count {
+            let part = Array(ids[i..<min(i + 40, ids.count)])
+            let uris = part.map { "spotify:playlist:" + $0 }.joined(separator: ",")
+            let flags: [Bool] = try await get("/me/library/contains", query: ["uris": uris])
+            for (k, f) in flags.enumerated() where f && k < part.count { out.insert(part[k]) }
+            i += 40
+        }
+        return out
     }
 
     private func devices() async throws -> [SpotifyDevice] {
@@ -203,6 +218,7 @@ final class FixtureService: MusicService {
     func resolvePlaylist(uri: String) async throws -> MusicCollection? {
         MusicCollection(id: uri, name: "Attention Booster", kind: .playlist, imageURL: nil, count: nil, owner: "Spotify")
     }
+    func playlistsInLibrary(_ ids: [String]) async throws -> Set<String> { [] }
     func play(_ c: MusicCollection) async throws { context = c.id; index = 0; progress = 0; playing = true }
     func resume() async throws { playing = true }
     func pause() async throws { playing = false }

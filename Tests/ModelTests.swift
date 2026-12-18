@@ -93,6 +93,17 @@ struct ModelTests {
         let old = try JSONDecoder().decode(MusicCollection.self, from: Data("{\"id\":\"a\",\"name\":\"b\",\"kind\":\"playlist\"}".utf8))
         check(old.owner == nil, "cached collections without owner still decode")
 
+        // desktop cache scanner
+        let blob = Data("junk spotify:playlist:0GcZp4mVz0PCnZukfr3NIy\u{0}x spotify:playlist:short \u{1}spotify:playlist:37i9dQZF1DX3PFzdbtx1UsEXTRA spotify:playlist:37i9dQZF1DX1SBMQfWoBV6\n".utf8)
+        check(PlaylistCacheScanner.ids(in: blob) == ["0GcZp4mVz0PCnZukfr3NIy", "37i9dQZF1DX1SBMQfWoBV6"], "scanner finds exact 22 char ids only")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tg-scan-\(getpid())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try blob.write(to: dir.appendingPathComponent("a.ldb"))
+        var known: [String: Double] = [:]
+        check(PlaylistCacheScanner.scan(root: dir, known: &known).count == 2 && known.count == 1, "first scan reads the file")
+        check(PlaylistCacheScanner.scan(root: dir, known: &known).isEmpty, "unchanged file is skipped")
+        try? FileManager.default.removeItem(at: dir)
+
         print("model tests passed")
     }
 }
