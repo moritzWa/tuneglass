@@ -190,7 +190,7 @@ struct PlayerView: View {
                     .textFieldStyle(.plain).font(.system(size: 17)).focused($focused)
                     .disabled(!model.searchActive)
                     .overlay { if !model.searchActive { Color.clear.contentShape(Rectangle()).onTapGesture { model.searchActive = true } } }
-                Text(model.filter.isEmpty ? "Recent" : "Search").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                Text(model.message ?? (model.filter.isEmpty ? "Recent" : "Search")).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
             }
             .padding(.top, 12)
 
@@ -208,25 +208,8 @@ struct PlayerView: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, -10).padding(.top, 6)
-            .frame(height: 5 * 48 + 4 * 2, alignment: .top)
+            .frame(height: CGFloat(PlayerModel.rowLimit) * 48 + CGFloat(PlayerModel.rowLimit - 1) * 2, alignment: .top)
 
-            HStack {
-                HStack(spacing: 10) {
-                    if model.searchActive {
-                        hint("↑↓", "pick"); hint("↵", "play"); hint("Esc", "back")
-                    } else {
-                        hint("←→", "skip"); hint("Space", "pause"); hint("↓", "playlists"); hint("Esc", "hide")
-                    }
-                }
-                Spacer()
-                if let m = model.message {
-                    Text(m).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
-                } else {
-                    HStack(spacing: 6) { Circle().fill(Color.green).frame(width: 6, height: 6); Text("Spotify") }
-                        .font(.system(size: 12)).foregroundStyle(.secondary)
-                }
-            }
-            .padding(.top, 16)
         }
         .onChange(of: model.searchActive) { _, on in DispatchQueue.main.async { focused = on } }
         .onChange(of: focused) { _, on in
@@ -238,9 +221,6 @@ struct PlayerView: View {
         }
     }
 
-    private func hint(_ key: String, _ label: String) -> some View {
-        HStack(spacing: 4) { KeyCap(text: key); Text(label).font(.system(size: 12)).foregroundStyle(.secondary) }
-    }
 }
 
 struct CollectionRow: View {
@@ -289,7 +269,7 @@ struct SignInView: View {
 
 struct RootView: View {
     @ObservedObject var model: PlayerModel
-    static let size = CGSize(width: 520, height: 560)
+    static let size = CGSize(width: 520, height: 564)
 
     var body: some View {
         Group {

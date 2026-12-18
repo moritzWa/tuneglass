@@ -223,6 +223,7 @@ enum SpotifyError: Error, LocalizedError {
     case notSignedIn
     case noDevice
     case premiumRequired
+    case restricted
     case rateLimited(Int)
     case authFailed(String)
     case http(Int, String)
@@ -232,6 +233,7 @@ enum SpotifyError: Error, LocalizedError {
         case .notSignedIn: return "Not signed in to Spotify"
         case .noDevice: return "Open Spotify to play"
         case .premiumRequired: return "Spotify Premium is required"
+        case .restricted: return "Spotify refused that command"
         case .rateLimited: return "Spotify is busy, try again"
         case .authFailed(let m): return m
         case .http(let code, let m): return m.isEmpty ? "Spotify error \(code)" : m

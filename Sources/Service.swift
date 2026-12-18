@@ -56,6 +56,7 @@ final class SpotifyService: MusicService {
         let message = err?["message"] as? String ?? ""
         if reason == "NO_ACTIVE_DEVICE" || (code == 404 && message.localizedCaseInsensitiveContains("device")) { return .noDevice }
         if reason == "PREMIUM_REQUIRED" { return .premiumRequired }
+        if message.localizedCaseInsensitiveContains("restriction violated") { return .restricted }
         return .http(code, message)
     }
 

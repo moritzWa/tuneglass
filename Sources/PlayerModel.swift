@@ -34,7 +34,7 @@ final class PlayerModel: ObservableObject {
     var onNeedsShow: (() -> Void)?
     var onSignInStarted: (() -> Void)?
 
-    static let rowLimit = 5
+    static let rowLimit = 6
 
     init(auth: SpotifyAuth, service: MusicService, fixture: Bool) {
         self.auth = auth
@@ -316,6 +316,7 @@ final class PlayerModel: ObservableObject {
     private func handle(_ error: Error, quiet: Bool) {
         if case SpotifyError.notSignedIn = error { signOut(); return }
         if case SpotifyError.http(400, _) = error, !auth.isSignedIn { signOut(); return }
+        if case SpotifyError.restricted = error { Task { await refreshPlayback() }; return }
         if quiet {
             if case SpotifyError.noDevice = error { nowPlaying = nil }
             return
