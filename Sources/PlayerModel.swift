@@ -8,7 +8,13 @@ final class PlayerModel: ObservableObject {
     @Published var phase: Phase
     @Published var nowPlaying: NowPlaying?
     @Published var collections: [MusicCollection] = []
-    @Published var filter = "" { didSet { selection = 0 } }
+    @Published var filter = "" {
+        didSet {
+            selection = 0
+            if let uri = Recents.playlistURI(from: filter) { learn(uri, announce: true) }
+        }
+    }
+    @Published var extras: [MusicCollection] = PlayerModel.loadExtras()
     @Published var selection = 0
     @Published var liked = false
     @Published var message: String?
@@ -37,10 +43,20 @@ final class PlayerModel: ObservableObject {
         collections = Self.cachedCollections()
     }
 
-    var ordered: [MusicCollection] { Recents.order(all: collections, mru: mru, seeded: seeded) }
+    private var resolving = Set<String>()
+    private var unresolvable = Set<String>()
+
+    /// Library playlists plus Spotify-made ones learned from playback, history or a pasted link.
+    var everything: [MusicCollection] {
+        let known = Set(collections.map(\.id))
+        return collections + extras.filter { !known.contains($0.id) }
+    }
+
+    var ordered: [MusicCollection] { Recents.order(all: everything, mru: mru, seeded: seeded) }
 
     var visible: [MusicCollection] {
         let q = filter.trimmingCharacters(in: .whitespaces)
+        if let uri = Recents.playlistURI(from: q) { return ordered.filter { $0.id == uri } }
         let list = q.isEmpty ? ordered : Recents.matching(ordered, query: q)
         return Array(list.prefix(Self.rowLimit))
     }
@@ -49,7 +65,7 @@ final class PlayerModel: ObservableObject {
 
     var fromLine: String {
         guard let np = nowPlaying else { return "Nothing playing" }
-        if let ctx = np.contextURI, let c = collections.first(where: { $0.id == ctx }) {
+        if let ctx = np.contextURI, let c = everything.first(where: { $0.id == ctx }) {
             return np.isPlaying ? "Playing from \(c.name)" : "Paused in \(c.name)"
         }
         if !np.isPlaying { return "Paused" }
@@ -97,7 +113,10 @@ final class PlayerModel: ObservableObject {
         }
         let trackChanged = nowPlaying?.uri != np.uri
         nowPlaying = np
-        if let ctx = np.contextURI, Recents.isPlayableContext(ctx), mru.first != ctx { mru = Recents.record(ctx, in: mru) }
+        if let ctx = np.contextURI, Recents.isPlayableContext(ctx) {
+            if mru.first != ctx { mru = Recents.record(ctx, in: mru) }
+            learn(ctx, announce: false)
+        }
         if trackChanged { Task { await refreshLiked(np.uri) } }
     }
 
@@ -117,7 +136,29 @@ final class PlayerModel: ObservableObject {
             lastLibraryLoad = Date()
             Self.saveCollections(all)
             seeded = (try? await service.recentContextURIs()) ?? seeded
+            for uri in seeded.prefix(8) { learn(uri, announce: false) }
         } catch { handle(error, quiet: true) }
+    }
+
+    // MARK: Spotify-made playlists
+
+    /// Looks up a playlist the library listing does not contain and remembers it.
+    func learn(_ uri: String, announce: Bool) {
+        guard uri.hasPrefix("spotify:playlist:"), !everything.contains(where: { $0.id == uri }),
+              !resolving.contains(uri), !unresolvable.contains(uri) else { return }
+        resolving.insert(uri)
+        Task {
+            defer { resolving.remove(uri) }
+            do {
+                guard let c = try await service.resolvePlaylist(uri: uri) else { unresolvable.insert(uri); return }
+                extras.append(c)
+                Self.saveExtras(extras)
+                if announce { flash("Added \(c.name)") }
+            } catch {
+                unresolvable.insert(uri)
+                if announce { flash("Could not open that playlist") }
+            }
+        }
     }
 
     // MARK: actions
@@ -254,6 +295,17 @@ final class PlayerModel: ObservableObject {
     private static func cachedCollections() -> [MusicCollection] {
         guard let data = try? Data(contentsOf: cacheFile) else { return [] }
         return (try? JSONDecoder().decode([MusicCollection].self, from: data)) ?? []
+    }
+
+    private static var extrasFile: URL { cacheFile.deletingLastPathComponent().appendingPathComponent("extras.json") }
+
+    private static func loadExtras() -> [MusicCollection] {
+        guard let data = try? Data(contentsOf: extrasFile) else { return [] }
+        return (try? JSONDecoder().decode([MusicCollection].self, from: data)) ?? []
+    }
+
+    private static func saveExtras(_ list: [MusicCollection]) {
+        if let data = try? JSONEncoder().encode(list) { try? data.write(to: extrasFile) }
     }
 
     private static func saveCollections(_ all: [MusicCollection]) {

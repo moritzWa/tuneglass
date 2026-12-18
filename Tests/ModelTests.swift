@@ -52,7 +52,7 @@ struct ModelTests {
          "next":null,"total":4}
         """
         let page = try spotifyDecoder.decode(Page<PlaylistSummary>.self, from: Data(pl.utf8))
-        let cs = page.items.compactMap(\.value).map(MusicCollection.init)
+        let cs = page.items.compactMap(\.value).map { MusicCollection($0) }
         check(cs.count == 2 && cs[0].count == 12 && cs[1].count == 7, "playlist counts and lossy items")
         check(cs[0].imageURL == "https://p/1" && cs[1].imageURL == nil, "playlist cover urls")
 
@@ -73,6 +73,25 @@ struct ModelTests {
         check(ordered == ["Three", "Two", "Liked Songs", "One"], "mru, then seeded, then rest; unknown ids dropped")
         check(Recents.matching(all, query: "  thr ").map(\.name) == ["Three"], "search is case and space tolerant")
         check(Recents.matching(all, query: "").count == 4, "empty query keeps all")
+
+        // pasted links
+        let want = "spotify:playlist:0GcZp4mVz0PCnZukfr3NIy"
+        check(Recents.playlistURI(from: "https://open.spotify.com/playlist/0GcZp4mVz0PCnZukfr3NIy?si=abc123") == want, "https link with query")
+        check(Recents.playlistURI(from: " https://open.spotify.com/intl-de/playlist/0GcZp4mVz0PCnZukfr3NIy ") == want, "locale prefix and spaces")
+        check(Recents.playlistURI(from: "spotify:playlist:0GcZp4mVz0PCnZukfr3NIy") == want, "uri form")
+        check(Recents.playlistURI(from: "https://open.spotify.com/album/0GcZp4mVz0PCnZukfr3NIy") == nil, "album is not a playlist")
+        check(Recents.playlistURI(from: "attention booster") == nil, "plain text")
+
+        // metadata of a Spotify-made playlist: no counts, owner shown
+        let meta = """
+        {"id":"0GcZp4mVz0PCnZukfr3NIy","name":"Attention Booster","uri":"spotify:playlist:0GcZp4mVz0PCnZukfr3NIy",
+         "images":[{"url":"https://i/x","width":null,"height":null}],"owner":{"display_name":"Spotify"}}
+        """
+        let summary = try spotifyDecoder.decode(PlaylistSummary.self, from: Data(meta.utf8))
+        let extra = MusicCollection(summary, showOwner: true)
+        check(extra.name == "Attention Booster" && extra.owner == "Spotify" && extra.count == nil, "extra collection")
+        let old = try JSONDecoder().decode(MusicCollection.self, from: Data("{\"id\":\"a\",\"name\":\"b\",\"kind\":\"playlist\"}".utf8))
+        check(old.owner == nil, "cached collections without owner still decode")
 
         print("model tests passed")
     }

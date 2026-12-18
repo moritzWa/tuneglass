@@ -5,6 +5,7 @@ protocol MusicService: AnyObject {
     func playbackState() async throws -> PlaybackState?
     func collections() async throws -> [MusicCollection]
     func recentContextURIs() async throws -> [String]
+    func resolvePlaylist(uri: String) async throws -> MusicCollection?
     func play(_ c: MusicCollection) async throws
     func resume() async throws
     func pause() async throws
@@ -80,19 +81,27 @@ final class SpotifyService: MusicService {
         var offset = 0
         while offset < 400 {
             let page: Page<PlaylistSummary> = try await get("/me/playlists", query: ["limit": "50", "offset": String(offset)])
-            out += page.items.compactMap(\.value).map(MusicCollection.init)
+            out += page.items.compactMap(\.value).map { MusicCollection($0) }
             if page.next == nil { break }
             offset += 50
         }
         let id = try await me()
         let saved: SavedTracksPage? = try? await get("/me/tracks", query: ["limit": "1"])
-        let liked = MusicCollection(id: "spotify:user:\(id):collection", name: "Liked Songs", kind: .liked, imageURL: nil, count: saved?.total)
+        let liked = MusicCollection(id: "spotify:user:\(id):collection", name: "Liked Songs", kind: .liked, imageURL: nil, count: saved?.total, owner: nil)
         return [liked] + out
     }
 
     func recentContextURIs() async throws -> [String] {
         let h: HistoryPage = try await get("/me/player/recently-played", query: ["limit": "50"])
         return Recents.seeds(from: h.items)
+    }
+
+    /// Spotify-made playlists (editorial, Made for You, Radio, Blends) are missing from /me/playlists
+    /// but their metadata is readable by id and they can be played by URI.
+    func resolvePlaylist(uri: String) async throws -> MusicCollection? {
+        guard let id = uri.split(separator: ":").last else { return nil }
+        let p: PlaylistSummary = try await get("/playlists/\(id)", query: ["fields": "id,name,uri,images,items(total),tracks(total),owner(display_name)"])
+        return MusicCollection(p, showOwner: true)
     }
 
     private func devices() async throws -> [SpotifyDevice] {
@@ -186,11 +195,14 @@ final class FixtureService: MusicService {
     }
 
     func collections() async throws -> [MusicCollection] {
-        [MusicCollection(id: "spotify:user:fx:collection", name: "Liked Songs", kind: .liked, imageURL: nil, count: 1284)]
-            + names.enumerated().map { MusicCollection(id: "spotify:playlist:fx\($0.offset)", name: $0.element, kind: .playlist, imageURL: nil, count: 30 + $0.offset * 17) }
+        [MusicCollection(id: "spotify:user:fx:collection", name: "Liked Songs", kind: .liked, imageURL: nil, count: 1284, owner: nil)]
+            + names.enumerated().map { MusicCollection(id: "spotify:playlist:fx\($0.offset)", name: $0.element, kind: .playlist, imageURL: nil, count: 30 + $0.offset * 17, owner: nil) }
     }
 
     func recentContextURIs() async throws -> [String] { [] }
+    func resolvePlaylist(uri: String) async throws -> MusicCollection? {
+        MusicCollection(id: uri, name: "Attention Booster", kind: .playlist, imageURL: nil, count: nil, owner: "Spotify")
+    }
     func play(_ c: MusicCollection) async throws { context = c.id; index = 0; progress = 0; playing = true }
     func resume() async throws { playing = true }
     func pause() async throws { playing = false }

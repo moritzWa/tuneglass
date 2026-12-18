@@ -185,7 +185,7 @@ struct PlayerView: View {
             Divider().padding(.horizontal, -18).padding(.top, 14)
 
             HStack {
-                TextField("Switch playlist…", text: $model.filter)
+                TextField("Switch playlist, or paste a Spotify link…", text: $model.filter)
                     .textFieldStyle(.plain).font(.system(size: 17)).focused($focused)
                 Text(model.filter.isEmpty ? "Recent" : "Search").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
             }
@@ -242,7 +242,11 @@ struct CollectionRow: View {
                       symbol: c.kind == .liked ? "heart.fill" : "music.note", size: 36, radius: 6)
             VStack(alignment: .leading, spacing: 1) {
                 Text(c.name).font(.system(size: 14, weight: .medium)).lineLimit(1)
-                if let n = c.count { Text("\(n.formatted()) \(n == 1 ? "song" : "songs")").font(.system(size: 12)).foregroundStyle(.secondary) }
+                if let n = c.count {
+                    Text("\(n.formatted()) \(n == 1 ? "song" : "songs")").font(.system(size: 12)).foregroundStyle(.secondary)
+                } else if let owner = c.owner {
+                    Text(owner).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                }
             }
             Spacer(minLength: 0)
             if current { EqualizerBars(animating: playing).padding(.trailing, 6) }

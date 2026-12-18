@@ -89,6 +89,7 @@ struct Page<T: Decodable>: Decodable {
 }
 
 struct CountBox: Decodable { let total: Int? }
+struct OwnerBox: Decodable { let displayName: String? }
 
 /// February 2026 renamed playlist `tracks` to `items`; both are accepted.
 struct PlaylistSummary: Decodable {
@@ -98,6 +99,7 @@ struct PlaylistSummary: Decodable {
     let images: [SpotifyImage]?
     let items: CountBox?
     let tracks: CountBox?
+    let owner: OwnerBox?
     var count: Int? { items?.total ?? tracks?.total }
 }
 
@@ -117,12 +119,14 @@ struct MusicCollection: Identifiable, Codable, Hashable {
     var kind: Kind
     var imageURL: String?
     var count: Int?
+    var owner: String?
 }
 
 extension MusicCollection {
-    init(_ p: PlaylistSummary) {
+    init(_ p: PlaylistSummary, showOwner: Bool = false) {
         self.init(id: p.uri, name: p.name, kind: .playlist,
-                  imageURL: bestImage(p.images, pixels: 128)?.absoluteString, count: p.count)
+                  imageURL: bestImage(p.images, pixels: 128)?.absoluteString, count: p.count,
+                  owner: showOwner ? p.owner?.displayName : nil)
     }
 }
 
@@ -164,6 +168,22 @@ struct NowPlaying: Equatable {
 enum Recents {
     static func record(_ uri: String, in list: [String], limit: Int = 40) -> [String] {
         Array(([uri] + list.filter { $0 != uri }).prefix(limit))
+    }
+
+    /// Accepts spotify:playlist:ID or an open.spotify.com playlist link (with locale prefix and query).
+    static func playlistURI(from text: String) -> String? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let patterns = [
+            "^spotify:playlist:([A-Za-z0-9]{22})$",
+            "^https?://open\\.spotify\\.com/(?:[A-Za-z\\-]+/)?playlist/([A-Za-z0-9]{22})(?:[/?#].*)?$",
+        ]
+        for p in patterns {
+            guard let re = try? NSRegularExpression(pattern: p),
+                  let match = re.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)),
+                  let r = Range(match.range(at: 1), in: t) else { continue }
+            return "spotify:playlist:" + t[r]
+        }
+        return nil
     }
 
     static func isPlayableContext(_ uri: String) -> Bool {
