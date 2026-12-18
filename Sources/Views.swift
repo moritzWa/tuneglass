@@ -87,6 +87,7 @@ struct IconButton: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .focusable(false)
         .onHover { hover = $0 }
     }
 }
@@ -187,6 +188,8 @@ struct PlayerView: View {
             HStack {
                 TextField("Switch playlist, or paste a Spotify link…", text: $model.filter)
                     .textFieldStyle(.plain).font(.system(size: 17)).focused($focused)
+                    .disabled(!model.searchActive)
+                    .overlay { if !model.searchActive { Color.clear.contentShape(Rectangle()).onTapGesture { model.searchActive = true } } }
                 Text(model.filter.isEmpty ? "Recent" : "Search").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
             }
             .padding(.top, 12)
@@ -198,7 +201,7 @@ struct PlayerView: View {
                         .foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 6).padding(.top, 14)
                 }
                 ForEach(Array(rows.enumerated()), id: \.element.id) { i, c in
-                    CollectionRow(c: c, selected: i == model.selection, current: c.id == model.currentContextURI, playing: np?.isPlaying ?? false)
+                    CollectionRow(c: c, selected: model.searchActive && i == model.selection, current: c.id == model.currentContextURI, playing: np?.isPlaying ?? false)
                         .onHover { if $0 { model.selection = i } }
                         .onTapGesture { model.play(c) }
                 }
@@ -209,7 +212,11 @@ struct PlayerView: View {
 
             HStack {
                 HStack(spacing: 10) {
-                    hint("↑↓", "pick"); hint("↵", "play"); hint("←→", "skip"); hint("Space", "pause"); hint("Esc", "hide")
+                    if model.searchActive {
+                        hint("↑↓", "pick"); hint("↵", "play"); hint("Esc", "back")
+                    } else {
+                        hint("←→", "skip"); hint("Space", "pause"); hint("↓", "playlists"); hint("Esc", "hide")
+                    }
                 }
                 Spacer()
                 if let m = model.message {
@@ -221,8 +228,14 @@ struct PlayerView: View {
             }
             .padding(.top, 16)
         }
-        .onAppear { focused = true }
-        .onChange(of: model.focusToken) { _, _ in focused = true }
+        .onChange(of: model.searchActive) { _, on in DispatchQueue.main.async { focused = on } }
+        .onChange(of: focused) { _, on in
+            model.searchActive = on
+            if on {
+                NSApp.sendAction(#selector(NSText.moveToEndOfDocument(_:)), to: nil, from: nil)
+                DispatchQueue.main.async { NSApp.sendAction(#selector(NSText.moveToEndOfDocument(_:)), to: nil, from: nil) }
+            }
+        }
     }
 
     private func hint(_ key: String, _ label: String) -> some View {

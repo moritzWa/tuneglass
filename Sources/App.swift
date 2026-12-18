@@ -132,27 +132,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if model.phase != .signingIn { hide() }
     }
 
+    /// Focusing a field selects its text; put the caret after what was typed or pasted.
+    private func caretToEndSoon() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            NSApp.sendAction(#selector(NSText.moveToEndOfDocument(_:)), to: nil, from: nil)
+        }
+    }
+
     private func handle(_ e: NSEvent) -> NSEvent? {
         guard e.window === panel else { return e }
-        let plain = e.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
-        let empty = model.filter.isEmpty
+        let mods = e.modifierFlags.intersection([.command, .control, .option, .shift])
+        let plain = mods.isEmpty
+        let ready = model.phase == .ready
+        let searching = model.searchActive
         switch e.keyCode {
         case 53:
-            if empty { hide() } else { model.filter = "" }
+            if !model.filter.isEmpty { model.filter = "" } else if searching { model.searchActive = false } else { hide() }
         case 36, 76:
             guard plain else { return e }
-            model.playSelected()
-        case 125 where model.phase == .ready:
-            model.moveSelection(1)
-        case 126 where model.phase == .ready:
-            model.moveSelection(-1)
-        case 123 where empty && plain && model.phase == .ready:
+            if !ready || searching { model.playSelected() }
+        case 125 where ready:
+            if searching { model.moveSelection(1) } else { model.selection = 0; model.searchActive = true; caretToEndSoon() }
+        case 126 where ready && searching:
+            if model.filter.isEmpty && model.selection == 0 { model.searchActive = false } else { model.moveSelection(-1) }
+        case 123 where ready && !searching && plain:
             model.previous()
-        case 124 where empty && plain && model.phase == .ready:
+        case 124 where ready && !searching && plain:
             model.next()
-        case 49 where empty && plain && model.phase == .ready:
+        case 49 where ready && !searching && plain:
             model.togglePlay()
         default:
+            // Keys typed in the few milliseconds before the search field takes focus.
+            if ready, searching, !(panel.firstResponder is NSTextView), mods.subtracting(.shift).isEmpty,
+               let ch = e.characters, ch.unicodeScalars.count == 1, let v = ch.unicodeScalars.first?.value,
+               v >= 32, !(0xF700...0xF8FF).contains(v) {
+                model.filter += ch
+                return nil
+            }
+            guard ready, !searching else { return e }
+            if mods == [.command], e.charactersIgnoringModifiers == "v", let text = NSPasteboard.general.string(forType: .string) {
+                model.searchActive = true
+                model.filter = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                return nil
+            }
+            if mods.subtracting(.shift).isEmpty, let ch = e.characters, ch.unicodeScalars.count == 1,
+               let v = ch.unicodeScalars.first?.value, v > 32, !(0xF700...0xF8FF).contains(v) {
+                model.searchActive = true
+                model.filter = ch
+                return nil
+            }
             return e
         }
         return nil

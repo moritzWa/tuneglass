@@ -4,16 +4,17 @@ A small native macOS overlay for Spotify, with the same glass styling as Clipgla
 
 1. Press **Ctrl+Cmd+T** (or click the Dock icon) to open the panel.
 2. See what is playing, skip, pause, seek, shuffle or like the track.
-3. Type to search your playlists, or pick one of your five most recently used and press **Enter** to play it.
+3. Press **Down** or start typing to search your playlists, or pick one of your five most recently used and press **Enter** to play it.
 
 **Esc** clears the search, then hides the panel. Clicking another app hides it too.
 
 | Key | Action |
 | --- | --- |
-| Left / Right | Previous / next track (when the search box is empty) |
-| Space | Play / pause (when the search box is empty) |
-| Up / Down, Enter | Pick and play a playlist |
-| Esc | Clear search, then hide |
+| Left / Right | Previous / next track |
+| Space | Play / pause |
+| Down | Move into the playlist search (typing a letter or pasting also does) |
+| Up / Down, Enter | Pick and play a playlist (returns to the player) |
+| Esc | Clear search, then back to the player, then hide |
 
 ## How it works
 

@@ -18,7 +18,7 @@ final class PlayerModel: ObservableObject {
     @Published var selection = 0
     @Published var liked = false
     @Published var message: String?
-    @Published var focusToken = 0
+    @Published var searchActive = false
 
     let auth: SpotifyAuth
     private let service: MusicService
@@ -83,7 +83,7 @@ final class PlayerModel: ObservableObject {
     // MARK: lifecycle
 
     func panelDidShow() {
-        focusToken += 1
+        searchActive = false
         filter = ""
         guard phase == .ready else { return }
         startPolling()
@@ -258,6 +258,7 @@ final class PlayerModel: ObservableObject {
     func play(_ c: MusicCollection) {
         mru = Recents.record(c.id, in: mru)
         filter = ""
+        searchActive = false
         flash("Switching to \(c.name)")
         act({
             if var np = self.nowPlaying { np.contextURI = c.id; np.isPlaying = true; np.baseProgressMs = 0; np.baseDate = Date(); self.nowPlaying = np }
