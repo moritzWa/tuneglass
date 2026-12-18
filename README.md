@@ -2,7 +2,7 @@
 
 A small native macOS overlay for Spotify, with the same glass styling as Clipglass and Timeglass.
 
-1. Press **Option+Space** (or click the Dock icon) to open the panel.
+1. Press **Ctrl+Cmd+T** (or click the Dock icon) to open the panel.
 2. See what is playing, skip, pause, seek, shuffle or like the track.
 3. Type to search your playlists, or pick one of your five most recently used and press **Enter** to play it.
 

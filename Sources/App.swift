@@ -40,7 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         makePanel()
         auth.anchor = { [weak self] in self?.panel ?? NSWindow() }
         makeMenu()
-        hotKey = GlobalHotKey(keyCode: kVK_Space, modifiers: optionKey) { [weak self] in self?.toggle() }
+        // Physical key J (types t on ADNW): Ctrl+Cmd+T. Option combos are off limits because the Mod3 layer key is Right Option.
+        hotKey = GlobalHotKey(keyCode: kVK_ANSI_J, modifiers: cmdKey | controlKey) { [weak self] in self?.toggle() }
         keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in self?.handle(e) ?? e }
         if !CommandLine.arguments.contains("--background") { show() }
     }
