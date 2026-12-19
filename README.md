@@ -4,9 +4,7 @@
 
 A small native macOS overlay for Spotify, with the same glass styling as Clipglass and Timeglass. See what is playing, skip, and switch playlists from the keyboard.
 
-![Tuneglass showing the current track, controls and recent playlists](docs/tuneglass.png)
-
-_Screenshot uses sample data._
+<img src="docs/tuneglass.png" width="578" alt="Tuneglass showing the current track, controls and recent playlists">
 
 1. Press **Ctrl+Cmd+T** (or click the Dock icon) to open the panel.
 2. See what is playing, skip, pause, seek, shuffle or like the track.
