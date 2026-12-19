@@ -42,7 +42,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         makeMenu()
         // Physical key J (types t on ADNW): Ctrl+Cmd+T. Option combos are off limits because the Mod3 layer key is Right Option.
         hotKey = GlobalHotKey(keyCode: kVK_ANSI_J, modifiers: cmdKey | controlKey) { [weak self] in self?.toggle() }
-        keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in self?.handle(e) ?? e }
+        keys = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] e in
+            guard let self else { return e }
+            return self.handle(e)
+        }
         if !CommandLine.arguments.contains("--background") { show() }
     }
 
@@ -139,7 +142,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    private var swallowedKeys = Set<UInt16>()
+
     private func handle(_ e: NSEvent) -> NSEvent? {
+        // A swallowed keyDown must have its keyUp swallowed too, or AppKit beeps for the unhandled keyUp.
+        if e.type == .keyUp { return swallowedKeys.remove(e.keyCode) != nil ? nil : e }
+        let result = handleKeyDown(e)
+        if result == nil { swallowedKeys.insert(e.keyCode) }
+        return result
+    }
+
+    private func handleKeyDown(_ e: NSEvent) -> NSEvent? {
         guard e.window === panel else { return e }
         let mods = e.modifierFlags.intersection([.command, .control, .option, .shift])
         let plain = mods.isEmpty
