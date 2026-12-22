@@ -6,7 +6,7 @@ A small native macOS overlay for Spotify and SoundCloud, with the same glass sty
 
 <img src="docs/tuneglass.png" width="578" alt="Tuneglass showing the current track, controls and recent playlists">
 
-1. Press **Ctrl+Cmd+T** (or click the Dock icon) to open the panel.
+1. Press **Cmd+Shift+Ö** (the physical C key on the ADNW layout; edit `Sources/App.swift` to change it, or click the Dock icon) to open the panel.
 2. See what is playing, skip, pause, seek, shuffle or like the track.
 3. Press **Down** or start typing to search your playlists, or pick one of your six most recently used and press **Enter** to play it.
 

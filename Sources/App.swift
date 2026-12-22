@@ -40,8 +40,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         makePanel()
         auth.anchor = { [weak self] in self?.panel ?? NSWindow() }
         makeMenu()
-        // Physical key J (types t on ADNW): Ctrl+Cmd+T. Option combos are off limits because the Mod3 layer key is Right Option.
-        hotKey = GlobalHotKey(keyCode: kVK_ANSI_J, modifiers: cmdKey | controlKey) { [weak self] in self?.toggle() }
+        // Cmd+Shift+Ö: physical key C, which types ö on his ADNW layout. Left thumb, pinky and middle finger, and no app binds
+        // Cmd+Shift+ö, so it cannot steal anything. Not Option (Mod3 is Right Option) and not Ctrl+Cmd (a left hand stretch).
+        hotKey = GlobalHotKey(keyCode: kVK_ANSI_C, modifiers: cmdKey | shiftKey) { [weak self] in self?.toggle() }
         keys = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] e in
             guard let self else { return e }
             return self.handle(e)
