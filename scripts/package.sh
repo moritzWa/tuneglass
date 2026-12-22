@@ -20,6 +20,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleVersion</key><string>1</string>
 <key>LSMinimumSystemVersion</key><string>26.0</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSAppleEventsUsageDescription</key><string>Tuneglass reads your SoundCloud login from a soundcloud.com tab in Chrome so it can play your SoundCloud playlists.</string>
 </dict></plist>
 PLIST
 identity=${TUNEGLASS_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | awk '/Developer ID Application:/ {print $2; exit}')}

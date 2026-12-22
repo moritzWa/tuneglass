@@ -112,6 +112,8 @@ struct SavedTracksPage: Decodable {
     let total: Int?
 }
 
+enum Source: String, Codable { case spotify, soundcloud }
+
 struct MusicCollection: Identifiable, Codable, Hashable {
     enum Kind: String, Codable { case playlist, liked }
     let id: String
@@ -120,6 +122,8 @@ struct MusicCollection: Identifiable, Codable, Hashable {
     var imageURL: String?
     var count: Int?
     var owner: String?
+    var provider: String?
+    var source: Source { provider == "soundcloud" ? .soundcloud : .spotify }
 }
 
 extension MusicCollection {
@@ -131,6 +135,7 @@ extension MusicCollection {
 }
 
 struct NowPlaying: Equatable {
+    var source: Source = .spotify
     var uri: String
     var title: String
     var artist: String
@@ -147,6 +152,22 @@ struct NowPlaying: Equatable {
         guard isPlaying else { return min(baseProgressMs, durationMs) }
         let elapsed = Int(date.timeIntervalSince(baseDate) * 1000)
         return max(0, min(baseProgressMs + elapsed, durationMs))
+    }
+
+    init(source: Source, uri: String, title: String, artist: String, artURL: URL?, durationMs: Int, isPlaying: Bool,
+         shuffle: Bool, contextURI: String?, deviceName: String?, baseProgressMs: Int, baseDate: Date) {
+        self.source = source
+        self.uri = uri
+        self.title = title
+        self.artist = artist
+        self.artURL = artURL
+        self.durationMs = durationMs
+        self.isPlaying = isPlaying
+        self.shuffle = shuffle
+        self.contextURI = contextURI
+        self.deviceName = deviceName
+        self.baseProgressMs = baseProgressMs
+        self.baseDate = baseDate
     }
 
     init?(_ s: PlaybackState, now: Date = Date()) {

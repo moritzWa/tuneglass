@@ -4,6 +4,12 @@ func check(_ cond: @autoclosure () -> Bool, _ what: String, line: Int = #line) {
     if !cond() { print("FAIL line \(line): \(what)"); exit(1) }
 }
 
+extension SCTrack {
+    init(id: Int) {
+        self = try! spotifyDecoder.decode(SCTrack.self, from: Data("{\"id\":\(id)}".utf8))
+    }
+}
+
 func collection(_ id: String, _ name: String) -> MusicCollection {
     MusicCollection(id: id, name: name, kind: .playlist, imageURL: nil, count: nil)
 }
@@ -103,6 +109,76 @@ struct ModelTests {
         check(PlaylistCacheScanner.scan(root: dir, known: &known).count == 2 && known.count == 1, "first scan reads the file")
         check(PlaylistCacheScanner.scan(root: dir, known: &known).isEmpty, "unchanged file is skipped")
         try? FileManager.default.removeItem(at: dir)
+
+        // SoundCloud: stream choice, stubs, artwork, queue, web helpers
+        let trackJSON = """
+        {"id":1,"title":"T","duration":30000,"full_duration":200000,"artwork_url":"https://i1.sndcdn.com/artworks-x-large.jpg",
+         "user":{"id":9,"username":"uploader","avatar_url":"https://i1.sndcdn.com/avatars-y-large.jpg"},
+         "publisher_metadata":{"artist":"Real Artist"},"track_authorization":"auth","policy":"MONETIZE",
+         "media":{"transcodings":[
+           {"url":"https://api/p-snip","preset":"mp3_0_0","snipped":true,"format":{"protocol":"progressive","mime_type":"audio/mpeg"}},
+           {"url":"https://api/opus","preset":"opus_0_0","snipped":false,"format":{"protocol":"hls","mime_type":"audio/ogg; codecs=\\"opus\\""}},
+           {"url":"https://api/hls-aac","preset":"aac_160k","snipped":false,"format":{"protocol":"hls","mime_type":"audio/mp4; codecs=\\"mp4a.40.2\\""}},
+           {"url":"https://api/hls-mp3","preset":"mp3_0_0","snipped":false,"format":{"protocol":"hls","mime_type":"audio/mpeg"}},
+           {"url":"https://api/prog","preset":"mp3_0_0","snipped":false,"format":{"protocol":"progressive","mime_type":"audio/mpeg"}}]}}
+        """
+        let scTrack = try spotifyDecoder.decode(SCTrack.self, from: Data(trackJSON.utf8))
+        check(scTrack.transcoding?.url == "https://api/prog", "progressive mp3 wins over previews, opus and hls")
+        check(scTrack.artist == "Real Artist" && scTrack.durationMs == 200_000, "artist and full duration")
+        check(scTrack.artURL(size: 500)?.absoluteString == "https://i1.sndcdn.com/artworks-x-t500x500.jpg", "artwork resized")
+        check(scTrack.isPlayable && !scTrack.needsHydration, "playable track")
+        let previewOnly = try spotifyDecoder.decode(SCTrack.self, from: Data("""
+        {"id":2,"title":"P","policy":"SNIP","media":{"transcodings":[{"url":"u","snipped":true,"format":{"protocol":"progressive","mime_type":"audio/mpeg"}}]}}
+        """.utf8))
+        check(!previewOnly.isPlayable, "preview-only track is skipped")
+        let stub = try spotifyDecoder.decode(SCTrack.self, from: Data("{\"id\":3,\"kind\":\"track\"}".utf8))
+        check(stub.needsHydration && !stub.isPlayable, "bare id stub")
+        let abr = try spotifyDecoder.decode(SCTrack.self, from: Data("""
+        {"id":5,"title":"A","media":{"transcodings":[
+          {"url":"abr","preset":"abr_sq","snipped":false,"format":{"protocol":"hls","mime_type":"audio/mpegurl"}},
+          {"url":"aac160","preset":"aac_160k","snipped":false,"format":{"protocol":"hls","mime_type":"audio/mp4; codecs=\\"mp4a.40.2\\""}},
+          {"url":"aac96","preset":"aac_96k","snipped":false,"format":{"protocol":"hls","mime_type":"audio/mp4; codecs=\\"mp4a.40.2\\""}}]}}
+        """.utf8))
+        check(abr.transcoding?.url == "aac160", "the audio/mpegurl master list is not an MP3 and is never chosen")
+        let hlsOnly = try spotifyDecoder.decode(SCTrack.self, from: Data("""
+        {"id":4,"title":"H","media":{"transcodings":[{"url":"h","snipped":false,"format":{"protocol":"hls","mime_type":"audio/mp4; codecs=\\"mp4a.40.2\\""}}]}}
+        """.utf8))
+        check(hlsOnly.transcoding?.url == "h", "aac hls accepted when it is all there is")
+        check(scArtworkURL(nil, size: 120) == nil && scArtworkURL("https://x/y-original.jpg", size: 120)?.absoluteString == "https://x/y-original.jpg", "artwork edge cases")
+
+        let libJSON = """
+        {"collection":[
+          {"type":"playlist-like","playlist":{"id":11,"title":"Liked mix","track_count":5,"artwork_url":null,"user":{"avatar_url":"https://a/u-large.jpg"},"tracks":[{"id":1},{"nonsense":true}]}},
+          {"type":"playlist","playlist":{"id":12,"title":"Mine","track_count":2,"artwork_url":"https://a/m-large.jpg"}},
+          {"type":"system-playlist-like","system_playlist":{"id":"x"}},
+          null],
+         "next_href":"https://api-v2.soundcloud.com/me/library/all?offset=50&limit=50"}
+        """
+        let libPage = try spotifyDecoder.decode(SCPage<SCLibraryItem>.self, from: Data(libJSON.utf8))
+        let scCollections = libPage.collection.compactMap(\.value).compactMap(\.playlist).map { MusicCollection($0) }
+        check(scCollections.count == 2 && scCollections[0].id == "soundcloud:playlist:11" && scCollections[0].source == .soundcloud, "library playlists, system ones skipped")
+        check(scCollections[0].imageURL == "https://a/u-t120x120.jpg" && scCollections[1].imageURL == "https://a/m-t120x120.jpg" && scCollections[1].count == 2, "playlist art falls back to the user avatar")
+        check(libPage.nextHref?.contains("offset=50") == true, "next page link")
+        check(MusicCollection(id: "a", name: "b", kind: .playlist, imageURL: nil, count: nil, owner: nil).source == .spotify, "spotify is the default source")
+
+        func mk(_ n: Int) -> [SCTrack] { (0..<n).map { SCTrack(id: $0 + 100) } }
+        var q = SCQueue(tracks: mk(4))
+        check(q.current?.id == 100 && q.next?.id == 101, "queue starts at the first track")
+        check(q.advance() && q.advance() && q.advance() && !q.advance() && q.current?.id == 103, "advance stops at the end")
+        check(q.back() && q.current?.id == 102, "back")
+        q.setShuffle(true)
+        check(q.current?.id == 102 && Set(q.order) == Set([0, 1, 2, 3]) && q.pos == 0, "shuffle keeps the current track first")
+        q.setShuffle(false)
+        check(q.current?.id == 102 && q.order == [0, 1, 2, 3] && q.pos == 2, "unshuffle returns to the natural position")
+        check(SCQueue(tracks: []).current == nil && !SCQueue(tracks: []).hasNext, "empty queue")
+
+        let html = "<script crossorigin src=\"https://a-v2.sndcdn.com/assets/0-abc.js\"></script><script src=\"https://a-v2.sndcdn.com/assets/50-def_1.js\"></script>"
+        check(SCWeb.scriptURLs(in: html).map(\.lastPathComponent) == ["0-abc.js", "50-def_1.js"], "script bundle urls")
+        check(SCWeb.clientID(in: "x={client_id:\"abcdefghijklmnopqrstuvwxyz012345\",env:1}") == "abcdefghijklmnopqrstuvwxyz012345", "client id in js")
+        check(SCWeb.clientID(in: "client_id:\"short\"") == nil, "client id must be 32 chars")
+        check(SCWeb.parseImport("2-293211-1234567-abcdef|abcdefghijklmnopqrstuvwxyz012345\n")?.clientID == "abcdefghijklmnopqrstuvwxyz012345", "import with client id")
+        check(SCWeb.parseImport("2-293211-1234567-abcdef|")?.clientID == nil && SCWeb.parseImport("2-293211-1234567-abcdef|")?.token == "2-293211-1234567-abcdef", "import without client id")
+        check(SCWeb.parseImport("") == nil && SCWeb.parseImport("bad token|x") == nil, "garbage import rejected")
 
         print("model tests passed")
     }

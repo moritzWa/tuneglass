@@ -123,15 +123,20 @@ struct ProgressBar: View {
     }
 }
 
+extension Source {
+    var accent: Color { self == .soundcloud ? Color(red: 1, green: 0.33, blue: 0) : .green }
+}
+
 struct EqualizerBars: View {
     let animating: Bool
+    var color: Color = .green
     var body: some View {
         TimelineView(.animation(minimumInterval: 0.12, paused: !animating)) { ctx in
             let t = ctx.date.timeIntervalSinceReferenceDate
             HStack(alignment: .bottom, spacing: 2) {
                 ForEach(0..<3, id: \.self) { i in
                     let h = animating ? 3 + 9 * abs(sin(t * 5 + Double(i) * 1.3)) : 5
-                    RoundedRectangle(cornerRadius: 1).fill(Color.green).frame(width: 2.5, height: h)
+                    RoundedRectangle(cornerRadius: 1).fill(color).frame(width: 2.5, height: h)
                 }
             }
             .frame(height: 12, alignment: .bottom)
@@ -152,7 +157,7 @@ struct PlayerView: View {
                     .shadow(color: .black.opacity(0.2), radius: 8, y: 4)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
-                        Circle().fill(Color.green).frame(width: 6, height: 6)
+                        Circle().fill((np?.source ?? .spotify).accent).frame(width: 6, height: 6)
                         Text(model.fromLine).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
                     }
                     .padding(.bottom, 4)
@@ -175,9 +180,11 @@ struct PlayerView: View {
                     IconButton(symbol: "forward.fill", action: model.next)
                 }
                 HStack {
-                    IconButton(symbol: "shuffle", size: 32, iconSize: 14, tint: (np?.shuffle ?? false) ? .green : .secondary, action: model.toggleShuffle)
+                    IconButton(symbol: "shuffle", size: 32, iconSize: 14, tint: (np?.shuffle ?? false) ? (np?.source ?? .spotify).accent : .secondary, action: model.toggleShuffle)
                     Spacer()
                     IconButton(symbol: model.liked ? "heart.fill" : "heart", size: 32, iconSize: 14, tint: model.liked ? .green : .secondary, action: model.toggleLike)
+                        .opacity(np?.source == .soundcloud ? 0 : 1)
+                        .allowsHitTesting(np?.source != .soundcloud)
                 }
                 .padding(.horizontal, 32)
             }
@@ -235,14 +242,17 @@ struct CollectionRow: View {
                       symbol: c.kind == .liked ? "heart.fill" : "music.note", size: 36, radius: 6)
             VStack(alignment: .leading, spacing: 1) {
                 Text(c.name).font(.system(size: 14, weight: .medium)).lineLimit(1)
-                if let n = c.count {
+                if c.source == .soundcloud {
+                    Text("SoundCloud" + (c.count.map { " · \($0.formatted()) \($0 == 1 ? "track" : "tracks")" } ?? ""))
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                } else if let n = c.count {
                     Text("\(n.formatted()) \(n == 1 ? "song" : "songs")").font(.system(size: 12)).foregroundStyle(.secondary)
                 } else if let owner = c.owner {
                     Text(owner).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
-            if current { EqualizerBars(animating: playing).padding(.trailing, 6) }
+            if current { EqualizerBars(animating: playing, color: c.source.accent).padding(.trailing, 6) }
         }
         .padding(6)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(selected ? 0.08 : 0)))

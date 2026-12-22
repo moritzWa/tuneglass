@@ -31,6 +31,13 @@ final class PlayerModel: ObservableObject {
     private var lastLibraryLoad = Date.distantPast
     private var likedCache: [String: Bool] = [:]
     private var messageTask: Task<Void, Never>?
+    let sc = SoundCloudService()
+    let scPlayer = SCPlayer()
+    @Published var scCollections: [MusicCollection] = PlayerModel.loadSC()
+    @Published var scConnected = false
+    private var activeSource: Source = .spotify
+    private var lastSCLoad = Date.distantPast
+    private var lastSCAutoConnect = Date.distantPast
     var onNeedsShow: (() -> Void)?
     var onSignInStarted: (() -> Void)?
 
@@ -41,6 +48,11 @@ final class PlayerModel: ObservableObject {
         self.service = service
         phase = (fixture || auth.isSignedIn) ? .ready : .signedOut
         collections = Self.cachedCollections()
+        scConnected = sc.isConnected
+        scPlayer.resolver = { [sc] track in try await sc.streamURL(for: track) }
+        scPlayer.onChange = { [weak self] in self?.scChanged() }
+        scPlayer.onTick = { [weak self] in self?.scTick() }
+        scPlayer.onError = { [weak self] text in self?.flash(text) }
     }
 
     private var importing = false
@@ -57,7 +69,7 @@ final class PlayerModel: ObservableObject {
     var everything: [MusicCollection] {
         let known = Set(collections.map(\.id))
         // Spotify also publishes an auto-generated playlist named Liked Songs; the real one is already listed.
-        return collections + extras.filter { !known.contains($0.id) && $0.name != "Liked Songs" }
+        return collections + extras.filter { !known.contains($0.id) && $0.name != "Liked Songs" } + scCollections
     }
 
     var ordered: [MusicCollection] { Recents.order(all: everything, mru: mru, seeded: seeded) }
@@ -88,6 +100,7 @@ final class PlayerModel: ObservableObject {
         guard phase == .ready else { return }
         startPolling()
         Task { await refreshLibraryIfNeeded() }
+        Task { await refreshSoundCloudIfNeeded() }
     }
 
     func panelDidHide() {
@@ -115,6 +128,13 @@ final class PlayerModel: ObservableObject {
     }
 
     private func apply(_ state: PlaybackState?) {
+        // Spotify started somewhere else wins over a SoundCloud track that is still loaded.
+        if state?.isPlaying == true, activeSource == .soundcloud {
+            activeSource = .spotify
+            scPlayer.stop()
+        }
+        if activeSource == .soundcloud, scPlayer.isActive { return }
+        activeSource = .spotify
         guard let state, let np = NowPlaying(state) else {
             nowPlaying = nil
             return
@@ -217,32 +237,48 @@ final class PlayerModel: ObservableObject {
             if let first = visible.first { play(first) }
             return
         }
+        if np.source == .soundcloud { scPlayer.toggle(); return }
         act({ self.nowPlaying?.baseProgressMs = np.progressMs(at: Date()); self.nowPlaying?.baseDate = Date(); self.nowPlaying?.isPlaying.toggle() }) {
             if np.isPlaying { try await self.service.pause() } else { try await self.service.resume() }
         }
     }
 
-    func next() { act({}) { try await self.service.next() } }
+    func next() {
+        if nowPlaying?.source == .soundcloud { scPlayer.next(); return }
+        act({}) { try await self.service.next() }
+    }
 
     func previous() {
         guard let np = nowPlaying else { return }
+        if np.source == .soundcloud { scPlayer.previous(); return }
         if np.progressMs(at: Date()) > 3000 { seek(fraction: 0) } else { act({}) { try await self.service.previous() } }
     }
 
     func seek(fraction: Double) {
         guard let np = nowPlaying else { return }
         let ms = Int(Double(np.durationMs) * min(max(fraction, 0), 1))
+        if np.source == .soundcloud {
+            nowPlaying?.baseProgressMs = ms
+            nowPlaying?.baseDate = Date()
+            scPlayer.seek(ms: ms)
+            return
+        }
         act({ self.nowPlaying?.baseProgressMs = ms; self.nowPlaying?.baseDate = Date() }) { try await self.service.seek(ms: ms) }
     }
 
     func toggleShuffle() {
         guard let np = nowPlaying else { return }
         let on = !np.shuffle
+        if np.source == .soundcloud {
+            nowPlaying?.shuffle = on
+            scPlayer.setShuffle(on)
+            return
+        }
         act({ self.nowPlaying?.shuffle = on }) { try await self.service.setShuffle(on) }
     }
 
     func toggleLike() {
-        guard let np = nowPlaying, np.uri.hasPrefix("spotify:track:") else { return }
+        guard let np = nowPlaying, np.source == .spotify, np.uri.hasPrefix("spotify:track:") else { return }
         let on = !liked
         liked = on
         likedCache[np.uri] = on
@@ -260,6 +296,12 @@ final class PlayerModel: ObservableObject {
         filter = ""
         searchActive = false
         flash("Switching to \(c.name)")
+        if c.source == .soundcloud { playSoundCloud(c); return }
+        if activeSource == .soundcloud || scPlayer.isActive {
+            activeSource = .spotify
+            scPlayer.stop()
+            nowPlaying = nil
+        }
         act({
             if var np = self.nowPlaying { np.contextURI = c.id; np.isPlaying = true; np.baseProgressMs = 0; np.baseDate = Date(); self.nowPlaying = np }
         }) { try await self.service.play(c) }
@@ -275,6 +317,93 @@ final class PlayerModel: ObservableObject {
         let n = visible.count
         guard n > 0 else { return }
         selection = min(max(selection + delta, 0), n - 1)
+    }
+
+    // MARK: SoundCloud
+
+    private func scChanged() {
+        guard activeSource == .soundcloud else { return }
+        if scPlayer.isActive {
+            let previous = nowPlaying?.uri
+            nowPlaying = scPlayer.nowPlaying()
+            if previous != nowPlaying?.uri { liked = false }
+        } else {
+            activeSource = .spotify
+            nowPlaying = nil
+        }
+    }
+
+    /// The progress bar extrapolates between updates; pull it back when buffering or a seek made it drift.
+    private func scTick() {
+        guard activeSource == .soundcloud, let np = nowPlaying, np.source == .soundcloud else { return }
+        if abs(np.progressMs(at: Date()) - scPlayer.positionMs) > 1500 { nowPlaying = scPlayer.nowPlaying() }
+    }
+
+    private func playSoundCloud(_ c: MusicCollection) {
+        guard sc.isConnected else { flash(SCError.notConnected.errorDescription ?? "Connect SoundCloud"); return }
+        quietUntil = Date().addingTimeInterval(4)
+        Task {
+            try? await service.pause()
+            do {
+                let playable = try await sc.tracks(for: c).filter(\.isPlayable)
+                guard !playable.isEmpty else { flash("Nothing playable in \(c.name)"); quietUntil = .distantPast; return }
+                activeSource = .soundcloud
+                scPlayer.start(c, tracks: playable)
+                nowPlaying = scPlayer.nowPlaying()
+                liked = false
+            } catch {
+                flash((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+            }
+            quietUntil = .distantPast
+        }
+    }
+
+    func refreshSoundCloudIfNeeded(force: Bool = false) async {
+        if !sc.isConnected {
+            // First run: pick the login up from a SoundCloud tab in Chrome, at most once a minute and never after a "no".
+            guard ProcessInfo.processInfo.environment["TUNEGLASS_FIXTURE"] == nil,
+                  !UserDefaults.standard.bool(forKey: "scDenied"),
+                  Date().timeIntervalSince(lastSCAutoConnect) > 60 else { return }
+            lastSCAutoConnect = Date()
+            switch await sc.connectFromChrome() {
+            case .found: scConnected = true; flash("SoundCloud connected")
+            case .denied: UserDefaults.standard.set(true, forKey: "scDenied"); return
+            case .unavailable: return
+            }
+        }
+        guard force || Date().timeIntervalSince(lastSCLoad) > 600 else { return }
+        do {
+            let all = try await sc.collections()
+            scCollections = all
+            lastSCLoad = Date()
+            Self.saveSC(all)
+        } catch {
+            if force { flash((error as? LocalizedError)?.errorDescription ?? error.localizedDescription) }
+        }
+    }
+
+    func connectSoundCloud() {
+        UserDefaults.standard.set(false, forKey: "scDenied")
+        flash("Reading your SoundCloud login from Chrome…")
+        Task {
+            switch await sc.connectFromChrome() {
+            case .found:
+                scConnected = true
+                flash("SoundCloud connected")
+                await refreshSoundCloudIfNeeded(force: true)
+            case .denied: flash("Allow Tuneglass to control Chrome in System Settings > Privacy > Automation")
+            case .unavailable: flash("Open soundcloud.com in Chrome, signed in, then try again")
+            }
+            onNeedsShow?()
+        }
+    }
+
+    func disconnectSoundCloud() {
+        if activeSource == .soundcloud { activeSource = .spotify; scPlayer.stop(); nowPlaying = nil }
+        sc.disconnect()
+        scConnected = false
+        scCollections = []
+        Self.saveSC([])
     }
 
     // MARK: sign in
@@ -346,6 +475,17 @@ final class PlayerModel: ObservableObject {
 
     private static func saveExtras(_ list: [MusicCollection]) {
         if let data = try? JSONEncoder().encode(list) { try? data.write(to: extrasFile) }
+    }
+
+    private static var scFile: URL { cacheFile.deletingLastPathComponent().appendingPathComponent("soundcloud.json") }
+
+    private static func loadSC() -> [MusicCollection] {
+        guard let data = try? Data(contentsOf: scFile) else { return [] }
+        return (try? JSONDecoder().decode([MusicCollection].self, from: data)) ?? []
+    }
+
+    private static func saveSC(_ list: [MusicCollection]) {
+        if let data = try? JSONEncoder().encode(list) { try? data.write(to: scFile) }
     }
 
     private static func saveCollections(_ all: [MusicCollection]) {

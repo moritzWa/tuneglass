@@ -84,6 +84,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let out = appMenu.addItem(withTitle: "Sign Out of Spotify", action: #selector(signOut), keyEquivalent: "")
         out.target = self
         appMenu.addItem(.separator())
+        let connect = appMenu.addItem(withTitle: "Connect SoundCloud from Chrome", action: #selector(connectSoundCloud), keyEquivalent: "")
+        connect.target = self
+        let disconnect = appMenu.addItem(withTitle: "Disconnect SoundCloud", action: #selector(disconnectSoundCloud), keyEquivalent: "")
+        disconnect.target = self
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit Tuneglass", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         menu.addItem(appItem)
@@ -99,6 +104,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func showPanel() { show() }
     @objc private func signOut() { model.signOut() }
+    @objc private func connectSoundCloud() { model.connectSoundCloud() }
+    @objc private func disconnectSoundCloud() { model.disconnectSoundCloud() }
 
     private func toggle() {
         if panel.isVisible && panel.isKeyWindow { hide() } else { show() }
