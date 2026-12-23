@@ -205,6 +205,25 @@ struct ModelTests {
         check(Recents.contexts(from: ctxItems) == ["spotify:playlist:2", "spotify:playlist:2", "spotify:playlist:1"], "raw contexts keep duplicates")
         check(Recents.unique(Recents.contexts(from: ctxItems)) == ["spotify:playlist:2", "spotify:playlist:1"] && Recents.counts(Recents.contexts(from: ctxItems))["spotify:playlist:2"] == 2, "unique and counts")
 
+        // A Spotify-heavy history must not occupy every home-list slot.
+        let spotifyOnly = (0..<10).map { collection("spotify:playlist:\($0)", "SP\($0)") }
+        let cloudOnly = (0..<5).map {
+            MusicCollection(id: "soundcloud:playlist:\($0)", name: "SC\($0)", kind: .playlist,
+                            imageURL: nil, count: nil, owner: nil, provider: "soundcloud")
+        }
+        check(Recents.mixedPreview(spotifyOnly + cloudOnly, limit: 6).map(\.name) ==
+              ["SP0", "SC0", "SP1", "SC1", "SP2", "SC2"], "both providers visible despite Spotify-heavy ranking")
+        check(Recents.mixedPreview(cloudOnly + spotifyOnly, limit: 6).map(\.name) ==
+              ["SC0", "SP0", "SC1", "SP1", "SC2", "SP2"], "last-used provider stays first")
+        check(Recents.mixedPreview(spotifyOnly + cloudOnly.prefix(1), limit: 6).map(\.name) ==
+              ["SP0", "SC0", "SP1", "SP2", "SP3", "SP4"], "backfill when one service has fewer collections")
+        check(Recents.mixedPreview(spotifyOnly, limit: 6).map(\.id) == Array(spotifyOnly.prefix(6)).map(\.id),
+              "single provider keeps its ranking")
+        check(Recents.mixedPreview([], limit: 6).isEmpty && Recents.mixedPreview(spotifyOnly, limit: 0).isEmpty,
+              "empty library and zero limit")
+        check(Recents.matching(spotifyOnly + cloudOnly, query: "SC4").map(\.name) == ["SC4"],
+              "search still reaches SoundCloud beyond the home preview")
+
         // SoundCloud in a Chrome tab
         let tabText = """
         {"t":"Old","a":"A1","i":"https://i1.sndcdn.com/artworks-a-t500x500.jpg","p":false,"n":10,"d":200,"u":"https://soundcloud.com/a"}

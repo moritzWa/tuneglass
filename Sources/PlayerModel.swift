@@ -89,7 +89,8 @@ final class PlayerModel: ObservableObject {
     var visible: [MusicCollection] {
         let q = filter.trimmingCharacters(in: .whitespaces)
         if let uri = Recents.playlistURI(from: q) { return ordered.filter { $0.id == uri } }
-        let list = q.isEmpty ? ordered : Recents.matching(ordered, query: q)
+        if q.isEmpty { return Recents.mixedPreview(ordered, limit: Self.rowLimit) }
+        let list = Recents.matching(ordered, query: q)
         return Array(list.prefix(Self.rowLimit))
     }
 
