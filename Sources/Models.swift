@@ -136,6 +136,8 @@ extension MusicCollection {
 
 struct NowPlaying: Equatable {
     var source: Source = .spotify
+    /// SoundCloud playing in a Chrome tab, not in Tuneglass's own player: controlled by clicking the page's buttons.
+    var browserTab = false
     var uri: String
     var title: String
     var artist: String
@@ -155,8 +157,9 @@ struct NowPlaying: Equatable {
     }
 
     init(source: Source, uri: String, title: String, artist: String, artURL: URL?, durationMs: Int, isPlaying: Bool,
-         shuffle: Bool, contextURI: String?, deviceName: String?, baseProgressMs: Int, baseDate: Date) {
+         shuffle: Bool, contextURI: String?, deviceName: String?, baseProgressMs: Int, baseDate: Date, browserTab: Bool = false) {
         self.source = source
+        self.browserTab = browserTab
         self.uri = uri
         self.title = title
         self.artist = artist
@@ -186,7 +189,73 @@ struct NowPlaying: Equatable {
     }
 }
 
+/// Plays per collection, for ranking the recent list by how often it is used lately.
+struct Usage: Codable, Equatable {
+    var plays: [String: [Double]] = [:]
+    static let halfLife: Double = 14 * 86400
+
+    mutating func record(_ id: String, at now: Date = Date()) {
+        var list = plays[id] ?? []
+        list.append(now.timeIntervalSince1970)
+        plays[id] = Array(list.suffix(30))
+    }
+
+    func score(_ id: String, now: Date = Date()) -> Double {
+        let t = now.timeIntervalSince1970
+        return (plays[id] ?? []).reduce(0) { $0 + pow(0.5, max(0, t - $1) / Usage.halfLife) }
+    }
+}
+
+/// Which source the panel shows when Spotify and a SoundCloud browser tab can both be playing.
+enum Following {
+    enum Pick: Equatable { case spotify, tab }
+
+    static func pick(spotify: NowPlaying?, tab: NowPlaying?, lastStarted: Source, shownTab: Bool) -> Pick {
+        let sp = spotify?.isPlaying ?? false, tp = tab?.isPlaying ?? false
+        if sp && tp { return lastStarted == .soundcloud ? .tab : .spotify }
+        if tp { return .tab }
+        if sp { return .spotify }
+        if tab != nil && spotify == nil { return .tab }
+        if tab != nil && shownTab { return .tab }
+        return .spotify
+    }
+}
+
 enum Recents {
+    /// Playable contexts in recently played order, duplicates kept (their count is a frequency signal).
+    static func contexts(from history: [HistoryItem]) -> [String] {
+        history.compactMap { $0.context?.uri }.filter(isPlayableContext)
+    }
+
+    static func unique(_ list: [String]) -> [String] {
+        var seen = Set<String>()
+        return list.filter { seen.insert($0).inserted }
+    }
+
+    static func counts(_ list: [String]) -> [String: Int] {
+        list.reduce(into: [:]) { $0[$1, default: 0] += 1 }
+    }
+
+    /// The last played collection first, then the most used lately (Tuneglass plays plus Spotify history), across
+    /// both services, then everything else in recency order.
+    static func rank(all: [MusicCollection], mru: [String], seeded: [String], usage: Usage, seedCounts: [String: Int], now: Date = Date()) -> [MusicCollection] {
+        let byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var seen = Set<String>()
+        var out: [MusicCollection] = []
+        func add(_ id: String) { if let c = byID[id], seen.insert(id).inserted { out.append(c) } }
+        if let first = mru.first { add(first) }
+        let position = Dictionary(mru.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        let scored = all.map(\.id).compactMap { id -> (String, Double)? in
+            let s = usage.score(id, now: now) + 0.25 * Double(seedCounts[id] ?? 0)
+            return s > 0 ? (id, s) : nil
+        }
+        for (id, _) in scored.sorted(by: { a, b in
+            a.1 != b.1 ? a.1 > b.1 : (position[a.0] ?? Int.max) < (position[b.0] ?? Int.max)
+        }) { add(id) }
+        for id in mru + seeded + all.map(\.id) { add(id) }
+        return out
+    }
+
     static func record(_ uri: String, in list: [String], limit: Int = 40) -> [String] {
         Array(([uri] + list.filter { $0 != uri }).prefix(limit))
     }

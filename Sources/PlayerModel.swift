@@ -36,6 +36,16 @@ final class PlayerModel: ObservableObject {
     @Published var scCollections: [MusicCollection] = PlayerModel.loadSC()
     @Published var scConnected = false
     private var activeSource: Source = .spotify
+    private var shownTab = false
+    private var lastStarted: Source = .spotify
+    private var lastSpotifyPlaying = false
+    private var lastTabPlaying = false
+    private var tabBusy = false
+    private var spotifyContext: String?
+    private var seedCounts: [String: Int] = [:]
+    private var usage: Usage = PlayerModel.loadUsage() {
+        didSet { if let data = try? JSONEncoder().encode(usage) { UserDefaults.standard.set(data, forKey: "usage") } }
+    }
     private var lastSCLoad = Date.distantPast
     private var lastSCAutoConnect = Date.distantPast
     var onNeedsShow: (() -> Void)?
@@ -72,7 +82,9 @@ final class PlayerModel: ObservableObject {
         return collections + extras.filter { !known.contains($0.id) && $0.name != "Liked Songs" } + scCollections
     }
 
-    var ordered: [MusicCollection] { Recents.order(all: everything, mru: mru, seeded: seeded) }
+    var ordered: [MusicCollection] {
+        Recents.rank(all: everything, mru: mru, seeded: seeded, usage: usage, seedCounts: seedCounts)
+    }
 
     var visible: [MusicCollection] {
         let q = filter.trimmingCharacters(in: .whitespaces)
@@ -85,6 +97,7 @@ final class PlayerModel: ObservableObject {
 
     var fromLine: String {
         guard let np = nowPlaying else { return "Nothing playing" }
+        if np.browserTab { return np.isPlaying ? "Playing on SoundCloud" : "Paused on SoundCloud" }
         if let ctx = np.contextURI, let c = everything.first(where: { $0.id == ctx }) {
             return np.isPlaying ? "Playing from \(c.name)" : "Paused in \(c.name)"
         }
@@ -120,22 +133,53 @@ final class PlayerModel: ObservableObject {
 
     func refreshPlayback() async {
         guard Date() >= quietUntil else { return }
-        do {
-            let state = try await service.playbackState()
-            guard Date() >= quietUntil else { return }
-            apply(state)
-        } catch { handle(error, quiet: true) }
+        var state: PlaybackState?
+        do { state = try await service.playbackState() } catch { handle(error, quiet: true) }
+        let tab = await readBrowserTab()
+        guard Date() >= quietUntil else { return }
+        reconcile(spotify: state.flatMap { NowPlaying($0) }, tab: tab)
     }
 
-    private func apply(_ state: PlaybackState?) {
-        // Spotify started somewhere else wins over a SoundCloud track that is still loaded.
-        if state?.isPlaying == true, activeSource == .soundcloud {
-            activeSource = .spotify
+    /// The fake-data fixture never touches Chrome, unless a test asks for it with TUNEGLASS_TEST_TAB.
+    private var tabsAllowed: Bool {
+        let env = ProcessInfo.processInfo.environment
+        return env["TUNEGLASS_FIXTURE"] == nil || env["TUNEGLASS_TEST_TAB"] != nil
+    }
+
+    /// SoundCloud playing in a Chrome tab. Only looked at once SoundCloud is connected, and never in the fixture.
+    private func readBrowserTab() async -> NowPlaying? {
+        guard sc.isConnected, !tabBusy, tabsAllowed, !UserDefaults.standard.bool(forKey: "scDenied") else { return nil }
+        tabBusy = true
+        defer { tabBusy = false }
+        guard let s = await ChromeTab.read() else { return nil }
+        return NowPlaying(tab: s)
+    }
+
+    /// Shows whatever is playing: Spotify, a SoundCloud tab in Chrome, or Tuneglass's own SoundCloud player.
+    private func reconcile(spotify sp: NowPlaying?, tab: NowPlaying?) {
+        if activeSource == .soundcloud, scPlayer.isActive {
+            // Our own SoundCloud player keeps the panel until something else starts playing.
+            guard sp?.isPlaying == true || tab?.isPlaying == true else { return }
             scPlayer.stop()
         }
-        if activeSource == .soundcloud, scPlayer.isActive { return }
         activeSource = .spotify
-        guard let state, let np = NowPlaying(state) else {
+        let spPlaying = sp?.isPlaying ?? false, tabPlaying = tab?.isPlaying ?? false
+        if spPlaying && !lastSpotifyPlaying { lastStarted = .spotify }
+        if tabPlaying && !lastTabPlaying { lastStarted = .soundcloud }
+        lastSpotifyPlaying = spPlaying
+        lastTabPlaying = tabPlaying
+        if Following.pick(spotify: sp, tab: tab, lastStarted: lastStarted, shownTab: shownTab) == .tab, let tab {
+            shownTab = true
+            if nowPlaying?.uri != tab.uri { liked = false }
+            nowPlaying = tab
+        } else {
+            shownTab = false
+            showSpotify(sp)
+        }
+    }
+
+    private func showSpotify(_ np: NowPlaying?) {
+        guard let np else {
             nowPlaying = nil
             return
         }
@@ -143,9 +187,28 @@ final class PlayerModel: ObservableObject {
         nowPlaying = np
         if let ctx = np.contextURI, Recents.isPlayableContext(ctx) {
             if mru.first != ctx { mru = Recents.record(ctx, in: mru) }
+            if let previous = spotifyContext, previous != ctx { usage.record(ctx) }
+            spotifyContext = ctx
             learn(ctx, announce: false)
         }
         if trackChanged { Task { await refreshLiked(np.uri) } }
+    }
+
+    private func tabCommand(_ command: ChromeTab.Command, optimistic: () -> Void = {}) {
+        optimistic()
+        quietUntil = Date().addingTimeInterval(1.5)
+        Task {
+            await ChromeTab.send(command)
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            quietUntil = .distantPast
+            await refreshPlayback()
+        }
+    }
+
+    /// Starting a playlist elsewhere must not leave a SoundCloud tab playing underneath it.
+    private func pauseBrowserTab() {
+        guard sc.isConnected, tabsAllowed else { return }
+        Task { await ChromeTab.send(.pause) }
     }
 
     private func refreshLiked(_ uri: String) async {
@@ -163,7 +226,10 @@ final class PlayerModel: ObservableObject {
             collections = all
             lastLibraryLoad = Date()
             Self.saveCollections(all)
-            seeded = (try? await service.recentContextURIs()) ?? seeded
+            if let raw = try? await service.recentContextURIs(), !raw.isEmpty {
+                seeded = Recents.unique(raw)
+                seedCounts = Recents.counts(raw)
+            }
             for uri in seeded.prefix(8) { learn(uri, announce: false) }
         } catch { handle(error, quiet: true) }
         await importFromSpotifyApp()
@@ -237,6 +303,10 @@ final class PlayerModel: ObservableObject {
             if let first = visible.first { play(first) }
             return
         }
+        if np.browserTab {
+            tabCommand(.toggle) { self.nowPlaying?.baseProgressMs = np.progressMs(at: Date()); self.nowPlaying?.baseDate = Date(); self.nowPlaying?.isPlaying.toggle() }
+            return
+        }
         if np.source == .soundcloud { scPlayer.toggle(); return }
         act({ self.nowPlaying?.baseProgressMs = np.progressMs(at: Date()); self.nowPlaying?.baseDate = Date(); self.nowPlaying?.isPlaying.toggle() }) {
             if np.isPlaying { try await self.service.pause() } else { try await self.service.resume() }
@@ -244,18 +314,20 @@ final class PlayerModel: ObservableObject {
     }
 
     func next() {
+        if nowPlaying?.browserTab == true { tabCommand(.next); return }
         if nowPlaying?.source == .soundcloud { scPlayer.next(); return }
         act({}) { try await self.service.next() }
     }
 
     func previous() {
         guard let np = nowPlaying else { return }
+        if np.browserTab { tabCommand(.prev); return }
         if np.source == .soundcloud { scPlayer.previous(); return }
         if np.progressMs(at: Date()) > 3000 { seek(fraction: 0) } else { act({}) { try await self.service.previous() } }
     }
 
     func seek(fraction: Double) {
-        guard let np = nowPlaying else { return }
+        guard let np = nowPlaying, !np.browserTab else { return }
         let ms = Int(Double(np.durationMs) * min(max(fraction, 0), 1))
         if np.source == .soundcloud {
             nowPlaying?.baseProgressMs = ms
@@ -267,7 +339,7 @@ final class PlayerModel: ObservableObject {
     }
 
     func toggleShuffle() {
-        guard let np = nowPlaying else { return }
+        guard let np = nowPlaying, !np.browserTab else { return }
         let on = !np.shuffle
         if np.source == .soundcloud {
             nowPlaying?.shuffle = on
@@ -293,6 +365,9 @@ final class PlayerModel: ObservableObject {
 
     func play(_ c: MusicCollection) {
         mru = Recents.record(c.id, in: mru)
+        usage.record(c.id)
+        pauseBrowserTab()
+        shownTab = false
         filter = ""
         searchActive = false
         flash("Switching to \(c.name)")
@@ -486,6 +561,11 @@ final class PlayerModel: ObservableObject {
 
     private static func saveSC(_ list: [MusicCollection]) {
         if let data = try? JSONEncoder().encode(list) { try? data.write(to: scFile) }
+    }
+
+    private static func loadUsage() -> Usage {
+        guard let data = UserDefaults.standard.data(forKey: "usage") else { return Usage() }
+        return (try? JSONDecoder().decode(Usage.self, from: data)) ?? Usage()
     }
 
     private static func saveCollections(_ all: [MusicCollection]) {

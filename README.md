@@ -22,11 +22,13 @@ A small native macOS overlay for Spotify and SoundCloud, with the same glass sty
 
 ## SoundCloud
 
-Tuneglass plays your SoundCloud playlists, albums and Likes in its own player, so no browser tab is involved. They appear in the same list as your Spotify playlists, marked "SoundCloud". Picking one pauses Spotify; picking a Spotify playlist stops SoundCloud. Space, the arrow keys, seek and shuffle work the same, and the Mac's media keys control SoundCloud while it plays.
+Tuneglass plays your SoundCloud playlists, albums and Likes in its own player, so no browser tab is involved. They appear in the same list as your Spotify playlists, each row marked with a small Spotify or SoundCloud logo. The list is ordered by what you played last and most often lately, across both services. Picking one pauses Spotify; picking a Spotify playlist stops SoundCloud. Space, the arrow keys, seek and shuffle work the same, and the Mac's media keys control SoundCloud while it plays.
 
 To connect, keep a signed-in soundcloud.com tab open in Chrome and open Tuneglass. macOS asks once whether Tuneglass may control Chrome. Tuneglass reads your session from that tab, keeps it in the Keychain and renews it the same way (SoundCloud sessions last 24 hours; without a fresh one, public playlists and Likes still play). Connect or disconnect from the Tuneglass menu. Chrome needs View > Developer > Allow JavaScript from Apple Events turned on.
 
 This uses SoundCloud's web API, not an official one: SoundCloud only gives API keys to Artist Pro subscribers, and the web API can change without notice. There is no like button for SoundCloud tracks yet.
+
+The panel follows whatever is playing. If SoundCloud plays in a Chrome tab (not in Tuneglass), it shows that track and Space, ←/→ press the page's play, previous and next buttons; seek and shuffle are not available there.
 
 ## How it works
 

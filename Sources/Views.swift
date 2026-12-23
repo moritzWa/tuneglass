@@ -94,6 +94,7 @@ struct IconButton: View {
 
 struct ProgressBar: View {
     let np: NowPlaying
+    var canSeek = true
     let seek: (Double) -> Void
     @State private var hover = false
 
@@ -105,14 +106,14 @@ struct ProgressBar: View {
             HStack(spacing: 10) {
                 Text(fmt(p)).frame(width: 34, alignment: .leading)
                 GeometryReader { geo in
-                    let h: CGFloat = hover ? 6 : 4
+                    let h: CGFloat = hover && canSeek ? 6 : 4
                     ZStack(alignment: .leading) {
                         Capsule().fill(Color.primary.opacity(0.1))
                         Capsule().fill(Color.primary).frame(width: geo.size.width * CGFloat(p) / CGFloat(np.durationMs))
                     }
                     .frame(height: h).frame(maxHeight: .infinity)
                     .contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 0).onEnded { seek($0.location.x / geo.size.width) })
+                    .gesture(DragGesture(minimumDistance: 0).onEnded { if canSeek { seek($0.location.x / geo.size.width) } })
                 }
                 .frame(height: 14)
                 Text(fmt(np.durationMs)).frame(width: 34, alignment: .trailing)
@@ -125,6 +126,34 @@ struct ProgressBar: View {
 
 extension Source {
     var accent: Color { self == .soundcloud ? Color(red: 1, green: 0.33, blue: 0) : .green }
+}
+
+/// Small service logo: the Spotify circle with its three arcs, or an orange disc with a cloud for SoundCloud.
+struct SourceBadge: View {
+    let source: Source
+    var size: CGFloat = 13
+
+    var body: some View {
+        ZStack {
+            switch source {
+            case .spotify:
+                Circle().fill(Color(red: 0.12, green: 0.84, blue: 0.38))
+                Path { p in
+                    for (i, half) in [0.27, 0.22, 0.17].enumerated() {
+                        let y = size * (0.34 + 0.15 * CGFloat(i))
+                        p.move(to: CGPoint(x: size * (0.5 - half), y: y))
+                        p.addQuadCurve(to: CGPoint(x: size * (0.5 + half), y: y), control: CGPoint(x: size * 0.5, y: y - size * 0.1))
+                    }
+                }
+                .stroke(Color.black.opacity(0.85), style: StrokeStyle(lineWidth: size * 0.085, lineCap: .round))
+            case .soundcloud:
+                Circle().fill(Color(red: 1, green: 0.33, blue: 0))
+                Image(systemName: "cloud.fill").font(.system(size: size * 0.6)).foregroundStyle(.white)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityLabel(source == .spotify ? "Spotify" : "SoundCloud")
+    }
 }
 
 struct EqualizerBars: View {
@@ -157,7 +186,7 @@ struct PlayerView: View {
                     .shadow(color: .black.opacity(0.2), radius: 8, y: 4)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
-                        Circle().fill((np?.source ?? .spotify).accent).frame(width: 6, height: 6)
+                        SourceBadge(source: np?.source ?? .spotify, size: 13)
                         Text(model.fromLine).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
                     }
                     .padding(.bottom, 4)
@@ -169,7 +198,7 @@ struct PlayerView: View {
             .padding(.top, 2)
 
             Group {
-                if let np { ProgressBar(np: np, seek: model.seek(fraction:)) } else { Color.clear.frame(height: 14) }
+                if let np { ProgressBar(np: np, canSeek: !np.browserTab, seek: model.seek(fraction:)) } else { Color.clear.frame(height: 14) }
             }
             .padding(.top, 14)
 
@@ -181,6 +210,8 @@ struct PlayerView: View {
                 }
                 HStack {
                     IconButton(symbol: "shuffle", size: 32, iconSize: 14, tint: (np?.shuffle ?? false) ? (np?.source ?? .spotify).accent : .secondary, action: model.toggleShuffle)
+                        .opacity(np?.browserTab == true ? 0 : 1)
+                        .allowsHitTesting(np?.browserTab != true)
                     Spacer()
                     IconButton(symbol: model.liked ? "heart.fill" : "heart", size: 32, iconSize: 14, tint: model.liked ? .green : .secondary, action: model.toggleLike)
                         .opacity(np?.source == .soundcloud ? 0 : 1)
@@ -241,10 +272,12 @@ struct CollectionRow: View {
             CoverView(url: c.imageURL.flatMap(URL.init(string:)), seed: c.name,
                       symbol: c.kind == .liked ? "heart.fill" : "music.note", size: 36, radius: 6)
             VStack(alignment: .leading, spacing: 1) {
-                Text(c.name).font(.system(size: 14, weight: .medium)).lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(c.name).font(.system(size: 14, weight: .medium)).lineLimit(1)
+                    SourceBadge(source: c.source, size: 12).layoutPriority(1)
+                }
                 if c.source == .soundcloud {
-                    Text("SoundCloud" + (c.count.map { " · \($0.formatted()) \($0 == 1 ? "track" : "tracks")" } ?? ""))
-                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                    if let n = c.count { Text("\(n.formatted()) \(n == 1 ? "track" : "tracks")").font(.system(size: 12)).foregroundStyle(.secondary) }
                 } else if let n = c.count {
                     Text("\(n.formatted()) \(n == 1 ? "song" : "songs")").font(.system(size: 12)).foregroundStyle(.secondary)
                 } else if let owner = c.owner {

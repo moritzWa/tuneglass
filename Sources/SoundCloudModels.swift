@@ -187,3 +187,37 @@ enum SCWeb {
         return nil
     }
 }
+
+/// What the SoundCloud web player in a Chrome tab reports through the browser's media session.
+struct SCTabState: Decodable, Equatable {
+    let t: String?
+    let a: String?
+    let i: String?
+    let p: Bool?
+    let n: Double?
+    let d: Double?
+    let u: String?
+
+    /// One JSON object per line, as printed by the tab script.
+    static func parse(_ text: String) -> [SCTabState] {
+        text.split(whereSeparator: \.isNewline).compactMap { line in
+            guard let s = try? JSONDecoder().decode(SCTabState.self, from: Data(line.utf8)), !(s.t ?? "").isEmpty else { return nil }
+            return s
+        }
+    }
+
+    /// The tab that is playing, else the first one that has a track loaded.
+    static func choose(_ tabs: [SCTabState]) -> SCTabState? {
+        tabs.first(where: { $0.p == true }) ?? tabs.first
+    }
+}
+
+extension NowPlaying {
+    init?(tab s: SCTabState, now: Date = Date()) {
+        guard let title = s.t, !title.isEmpty else { return nil }
+        let duration = Int(max(s.d ?? 0, 0) * 1000)
+        self.init(source: .soundcloud, uri: "soundcloud:tab:\(title)", title: title, artist: s.a ?? "",
+                  artURL: s.i.flatMap { URL(string: $0) }, durationMs: max(duration, 1), isPlaying: s.p ?? false, shuffle: false,
+                  contextURI: nil, deviceName: "Chrome", baseProgressMs: Int(max(s.n ?? 0, 0) * 1000), baseDate: now, browserTab: true)
+    }
+}

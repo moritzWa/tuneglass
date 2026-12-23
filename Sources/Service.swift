@@ -95,7 +95,7 @@ final class SpotifyService: MusicService {
 
     func recentContextURIs() async throws -> [String] {
         let h: HistoryPage = try await get("/me/player/recently-played", query: ["limit": "50"])
-        return Recents.seeds(from: h.items)
+        return Recents.contexts(from: h.items)
     }
 
     /// Spotify-made playlists (editorial, Made for You, Radio, Blends) are missing from /me/playlists

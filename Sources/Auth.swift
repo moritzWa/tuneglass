@@ -54,7 +54,8 @@ private struct TokenResponse: Decodable {
 
 @MainActor
 final class SpotifyAuth: NSObject, ASWebAuthenticationPresentationContextProviding {
-    private(set) var tokens: StoredTokens? = Keychain.load()
+    /// The fake-data fixture (TUNEGLASS_FIXTURE) never reads the Keychain, so test builds cannot trigger its access prompt.
+    private(set) var tokens: StoredTokens? = ProcessInfo.processInfo.environment["TUNEGLASS_FIXTURE"] == nil ? Keychain.load() : nil
     private var session: ASWebAuthenticationSession?
     private var refreshTask: Task<StoredTokens, Error>?
     var anchor: () -> NSWindow = { NSApp.keyWindow ?? NSWindow() }

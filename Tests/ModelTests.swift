@@ -180,6 +180,54 @@ struct ModelTests {
         check(SCWeb.parseImport("2-293211-1234567-abcdef|")?.clientID == nil && SCWeb.parseImport("2-293211-1234567-abcdef|")?.token == "2-293211-1234567-abcdef", "import without client id")
         check(SCWeb.parseImport("") == nil && SCWeb.parseImport("bad token|x") == nil, "garbage import rejected")
 
+        // usage ranking across both services
+        let day: Double = 86400
+        var usage = Usage()
+        for k in 0..<6 { usage.record("spotify:playlist:A", at: now.addingTimeInterval(-Double(k) * 2 * day)) }
+        usage.record("soundcloud:playlist:1", at: now.addingTimeInterval(-1 * day))
+        usage.record("soundcloud:playlist:1", at: now.addingTimeInterval(-2 * day))
+        usage.record("spotify:playlist:B", at: now.addingTimeInterval(-60 * day))
+        let mixed = [collection("spotify:playlist:A", "A"), collection("spotify:playlist:B", "B"), collection("spotify:playlist:C", "C"),
+                     MusicCollection(id: "soundcloud:playlist:1", name: "SC1", kind: .playlist, imageURL: nil, count: nil, owner: nil, provider: "soundcloud"),
+                     MusicCollection(id: "soundcloud:playlist:2", name: "SC2", kind: .playlist, imageURL: nil, count: nil, owner: nil, provider: "soundcloud")]
+        let ranked = Recents.rank(all: mixed, mru: ["soundcloud:playlist:1", "spotify:playlist:A"], seeded: [], usage: usage, seedCounts: [:], now: now).map(\.name)
+        check(ranked == ["SC1", "A", "B", "C", "SC2"], "last played first, then most used lately across services, then the rest: \(ranked)")
+        let seededRank = Recents.rank(all: mixed, mru: [], seeded: ["spotify:playlist:C"], usage: Usage(), seedCounts: ["spotify:playlist:C": 4, "spotify:playlist:B": 1], now: now).map(\.name)
+        check(Array(seededRank.prefix(3)) == ["C", "B", "A"], "spotify history counts rank collections you never played in Tuneglass: \(seededRank)")
+        check(abs(usage.score("spotify:playlist:B", now: now) - pow(0.5, 60.0 / 14.0)) < 0.0001, "scores halve every 14 days")
+        var many = Usage()
+        for k in 0..<40 { many.record("x", at: now.addingTimeInterval(Double(k))) }
+        check(many.plays["x"]?.count == 30, "usage history is capped")
+        let ctxItems = try spotifyDecoder.decode(HistoryPage.self, from: Data("""
+        {"items":[{"context":{"type":"playlist","uri":"spotify:playlist:2"}},{"context":{"type":"album","uri":"spotify:album:9"}},
+                  {"context":{"type":"playlist","uri":"spotify:playlist:2"}},{"context":null},{"context":{"type":"playlist","uri":"spotify:playlist:1"}}]}
+        """.utf8)).items
+        check(Recents.contexts(from: ctxItems) == ["spotify:playlist:2", "spotify:playlist:2", "spotify:playlist:1"], "raw contexts keep duplicates")
+        check(Recents.unique(Recents.contexts(from: ctxItems)) == ["spotify:playlist:2", "spotify:playlist:1"] && Recents.counts(Recents.contexts(from: ctxItems))["spotify:playlist:2"] == 2, "unique and counts")
+
+        // SoundCloud in a Chrome tab
+        let tabText = """
+        {"t":"Old","a":"A1","i":"https://i1.sndcdn.com/artworks-a-t500x500.jpg","p":false,"n":10,"d":200,"u":"https://soundcloud.com/a"}
+        not json
+        {"t":"Now","a":"A2","i":"https://i1.sndcdn.com/artworks-b-t500x500.jpg","p":true,"n":177,"d":225,"u":"https://soundcloud.com/b"}
+        {"t":"","a":"","p":true}
+        """
+        let tabs = SCTabState.parse(tabText)
+        check(tabs.count == 2 && SCTabState.choose(tabs)?.t == "Now", "playing tab wins, junk and empty titles are dropped")
+        check(SCTabState.choose(tabs.filter { $0.p != true })?.t == "Old" && SCTabState.choose([]) == nil, "paused tab is still chosen when none plays")
+        let tabNP = NowPlaying(tab: tabs[1], now: now)!
+        check(tabNP.browserTab && tabNP.source == .soundcloud && tabNP.isPlaying && tabNP.durationMs == 225_000 && tabNP.progressMs(at: now) == 177_000 && tabNP.artist == "A2" && tabNP.artURL != nil, "tab becomes a NowPlaying")
+        check(NowPlaying(tab: SCTabState(t: nil, a: nil, i: nil, p: nil, n: nil, d: nil, u: nil)) == nil, "no title, no NowPlaying")
+        let spPlay = NowPlaying(try spotifyDecoder.decode(PlaybackState.self, from: Data("{\"is_playing\":true,\"item\":{\"uri\":\"spotify:track:1\",\"name\":\"s\",\"duration_ms\":1000}}".utf8)))
+        let spPause = NowPlaying(try spotifyDecoder.decode(PlaybackState.self, from: Data("{\"is_playing\":false,\"item\":{\"uri\":\"spotify:track:1\",\"name\":\"s\",\"duration_ms\":1000}}".utf8)))
+        var tabPaused = tabNP; tabPaused.isPlaying = false
+        check(Following.pick(spotify: spPlay, tab: nil, lastStarted: .spotify, shownTab: false) == .spotify, "spotify alone")
+        check(Following.pick(spotify: spPause, tab: tabNP, lastStarted: .spotify, shownTab: false) == .tab, "tab plays, spotify paused: follow the tab")
+        check(Following.pick(spotify: spPlay, tab: tabPaused, lastStarted: .soundcloud, shownTab: true) == .spotify, "spotify plays, tab paused: follow spotify")
+        check(Following.pick(spotify: spPlay, tab: tabNP, lastStarted: .soundcloud, shownTab: false) == .tab && Following.pick(spotify: spPlay, tab: tabNP, lastStarted: .spotify, shownTab: true) == .spotify, "both play: the one that started last")
+        check(Following.pick(spotify: spPause, tab: tabPaused, lastStarted: .spotify, shownTab: true) == .tab && Following.pick(spotify: spPause, tab: tabPaused, lastStarted: .soundcloud, shownTab: false) == .spotify, "both paused: keep what was shown")
+        check(Following.pick(spotify: nil, tab: tabPaused, lastStarted: .spotify, shownTab: false) == .tab && Following.pick(spotify: nil, tab: nil, lastStarted: .spotify, shownTab: true) == .spotify, "no spotify device: show a paused tab, nothing at all falls back to spotify")
+
         print("model tests passed")
     }
 }
