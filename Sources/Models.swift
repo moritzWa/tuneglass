@@ -222,6 +222,21 @@ enum Following {
 }
 
 enum Recents {
+    /// Alternate providers on the short home list so a richer Spotify history cannot hide SoundCloud.
+    /// Keep each provider's ranking, start with the overall top item, and backfill if either runs out.
+    static func mixedPreview(_ ranked: [MusicCollection], limit: Int) -> [MusicCollection] {
+        guard limit > 0, let first = ranked.first else { return [] }
+        let leading = ranked.filter { $0.source == first.source }
+        let other = ranked.filter { $0.source != first.source }
+        var result: [MusicCollection] = []
+        var a = 0, b = 0
+        while result.count < limit && (a < leading.count || b < other.count) {
+            if a < leading.count { result.append(leading[a]); a += 1 }
+            if result.count < limit, b < other.count { result.append(other[b]); b += 1 }
+        }
+        return result
+    }
+
     /// Playable contexts in recently played order, duplicates kept (their count is a frequency signal).
     static func contexts(from history: [HistoryItem]) -> [String] {
         history.compactMap { $0.context?.uri }.filter(isPlayableContext)
