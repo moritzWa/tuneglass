@@ -8,7 +8,7 @@ A small native macOS overlay for Spotify and SoundCloud, with the same glass sty
 
 1. Press **Cmd+Shift+S** (S for Spotify; edit `Sources/App.swift` to change it, or click the Dock icon) to open the panel.
 2. See what is playing, skip, pause, seek, shuffle or like the track.
-3. Press **Down** or start typing to search your playlists, or pick one of your six most recently used and press **Enter** to play it.
+3. Press **Down** to browse the full playlist library with **Up/Down**, or start typing to search. Six rows fit on screen; the list scrolls as you move. Press **Enter** to play.
 
 **Esc** clears the search, then hides the panel. Clicking another app hides it too.
 
@@ -22,7 +22,7 @@ A small native macOS overlay for Spotify and SoundCloud, with the same glass sty
 
 ## SoundCloud
 
-Tuneglass plays your SoundCloud playlists, albums and Likes in its own player, so no browser tab is involved. They appear in the same list as your Spotify playlists, each row marked with a small Spotify or SoundCloud logo. The six-row home list alternates services, starting with the highest-ranked playlist and keeping recent/frequent order within each service. Search covers the full library without alternating services. Picking one pauses Spotify; picking a Spotify playlist stops SoundCloud. Space, the arrow keys, seek and shuffle work the same, and the Mac's media keys control SoundCloud while it plays.
+Tuneglass plays your SoundCloud playlists, albums and Likes in its own player, so no browser tab is involved. They appear in the same scrollable list as your Spotify playlists, each row marked with a small Spotify or SoundCloud logo. The list alternates services, starting with the highest-ranked playlist and keeping recent/frequent order within each service. Search covers the full library without alternating services. Picking one pauses Spotify; picking a Spotify playlist stops SoundCloud. Space, the arrow keys, seek and shuffle work the same, and the Mac's media keys control SoundCloud while it plays.
 
 To connect, keep a signed-in soundcloud.com tab open in Chrome and open Tuneglass. macOS asks once whether Tuneglass may control Chrome. Tuneglass reads your session from that tab, keeps it in the Keychain and renews it the same way (SoundCloud sessions last 24 hours; without a fresh one, public playlists and Likes still play). Connect or disconnect from the Tuneglass menu. Chrome needs View > Developer > Allow JavaScript from Apple Events turned on.
 

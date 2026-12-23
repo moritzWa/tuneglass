@@ -232,18 +232,33 @@ struct PlayerView: View {
             }
             .padding(.top, 12)
 
-            VStack(spacing: 2) {
+            ScrollViewReader { proxy in
                 let rows = model.visible
-                if rows.isEmpty {
-                    Text(model.collections.isEmpty ? "Loading playlists…" : "No playlist matches “\(model.filter)”")
-                        .foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 6).padding(.top, 14)
+                ScrollView(.vertical) {
+                    LazyVStack(spacing: 2) {
+                        if rows.isEmpty {
+                            Text(model.collections.isEmpty ? "Loading playlists…" : "No playlist matches “\(model.filter)”")
+                                .foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 6).padding(.top, 14)
+                        }
+                        ForEach(Array(rows.enumerated()), id: \.element.id) { i, c in
+                            CollectionRow(c: c, selected: model.searchActive && i == model.selection, current: c.id == model.currentContextURI, playing: np?.isPlaying ?? false)
+                                .id(c.id)
+                                .onHover { if $0 { model.selection = i } }
+                                .onTapGesture { model.play(c) }
+                        }
+                    }
                 }
-                ForEach(Array(rows.enumerated()), id: \.element.id) { i, c in
-                    CollectionRow(c: c, selected: model.searchActive && i == model.selection, current: c.id == model.currentContextURI, playing: np?.isPlaying ?? false)
-                        .onHover { if $0 { model.selection = i } }
-                        .onTapGesture { model.play(c) }
+                .onChange(of: model.selection) { _, i in
+                    if rows.indices.contains(i) { proxy.scrollTo(rows[i].id) }
                 }
-                Spacer(minLength: 0)
+                .onChange(of: model.filter) { _, _ in
+                    if let first = model.visible.first { proxy.scrollTo(first.id, anchor: .top) }
+                }
+                .onChange(of: model.searchActive) { _, active in
+                    if active, model.selection == 0, let first = rows.first {
+                        proxy.scrollTo(first.id, anchor: .top)
+                    }
+                }
             }
             .padding(.horizontal, -10).padding(.top, 6)
             .frame(height: CGFloat(PlayerModel.rowLimit) * 48 + CGFloat(PlayerModel.rowLimit - 1) * 2, alignment: .top)
