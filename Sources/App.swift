@@ -40,9 +40,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         makePanel()
         auth.anchor = { [weak self] in self?.panel ?? NSWindow() }
         makeMenu()
-        // Cmd+Shift+Ö: physical key C, which types ö on his ADNW layout. Left thumb, pinky and middle finger, and no app binds
-        // Cmd+Shift+ö, so it cannot steal anything. Not Option (Mod3 is Right Option) and not Ctrl+Cmd (a left hand stretch).
-        hotKey = GlobalHotKey(keyCode: kVK_ANSI_C, modifiers: cmdKey | shiftKey) { [weak self] in self?.toggle() }
+        // Cmd+Shift+S ("S for Spotify"): physical key ; on his ADNW layout, which types s. It shadows Save As and Slack's
+        // saved items, which he does not use. Not Option (Mod3 is Right Option) and not Ctrl+Cmd (a left hand stretch).
+        hotKey = GlobalHotKey(keyCode: kVK_ANSI_Semicolon, modifiers: cmdKey | shiftKey) { [weak self] in self?.toggle() }
         keys = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] e in
             guard let self else { return e }
             return self.handle(e)
