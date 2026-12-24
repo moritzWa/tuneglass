@@ -131,6 +131,25 @@ struct ModelTests {
         {"id":2,"title":"P","policy":"SNIP","media":{"transcodings":[{"url":"u","snipped":true,"format":{"protocol":"progressive","mime_type":"audio/mpeg"}}]}}
         """.utf8))
         check(!previewOnly.isPlayable, "preview-only track is skipped")
+        let encryptedJSON = """
+        {"id":1858816476,"title":"loading","policy":"MONETIZE","media":{"transcodings":[
+          {"url":"encrypted","snipped":false,"format":{"protocol":"cbc-encrypted-hls","mime_type":"audio/mp4"}},
+          {"url":"encrypted-ctr","snipped":false,"format":{"protocol":"ctr-encrypted-hls","mime_type":"audio/mp4"}}]}}
+        """
+        let encrypted = try spotifyDecoder.decode(SCTrack.self, from: Data(encryptedJSON.utf8))
+        check(encrypted.isPlayable && encrypted.needsWidget && encrypted.transcoding == nil,
+              "encrypted track uses the official widget, never the native resolver")
+        for policy in ["BLOCK", "SNIP"] {
+            let blocked = try spotifyDecoder.decode(SCTrack.self, from: Data(encryptedJSON.replacingOccurrences(of: "MONETIZE", with: policy).utf8))
+            check(!blocked.isPlayable, "blocked and preview-only tracks stay excluded")
+        }
+        let snipped = try spotifyDecoder.decode(SCTrack.self, from: Data(encryptedJSON.replacingOccurrences(of: "\"snipped\":false", with: "\"snipped\":true").utf8))
+        check(!snipped.isPlayable && !snipped.needsWidget, "encrypted previews stay excluded")
+        check(!scTrack.needsWidget, "existing native streams keep their player")
+        check(encrypted.widgetResourceURL.absoluteString == "https://api.soundcloud.com/tracks/1858816476", "official widget resource URL")
+        let privateTrack = try spotifyDecoder.decode(SCTrack.self, from: Data("{\"id\":4,\"secret_token\":\"s-test+value\"}".utf8))
+        check(URLComponents(url: privateTrack.widgetResourceURL, resolvingAgainstBaseURL: false)?.queryItems?.first?.value == "s-test+value",
+              "private-track embed token is encoded, not discarded")
         let stub = try spotifyDecoder.decode(SCTrack.self, from: Data("{\"id\":3,\"kind\":\"track\"}".utf8))
         check(stub.needsHydration && !stub.isPlayable, "bare id stub")
         let abr = try spotifyDecoder.decode(SCTrack.self, from: Data("""

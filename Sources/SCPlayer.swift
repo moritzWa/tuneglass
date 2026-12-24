@@ -7,6 +7,7 @@ import MediaPlayer
 @MainActor
 final class SCPlayer: NSObject {
     var resolver: (SCTrack) async throws -> URL = { _ in throw SCError.notPlayable }
+    var makeWidget: () -> SCEmbeddedPlayback = { SCWidget() }
     var onChange: (() -> Void)?
     var onTick: (() -> Void)?
     var onError: ((String) -> Void)?
@@ -14,6 +15,8 @@ final class SCPlayer: NSObject {
     private(set) var collection: MusicCollection?
     private var queue = SCQueue(tracks: [])
     private let player = AVPlayer()
+    private var widget: SCEmbeddedPlayback?
+    private var widgetPositionMs = 0
     private var desiredPlaying = false
     private var resolving = false
     private var generation = 0
@@ -31,6 +34,7 @@ final class SCPlayer: NSObject {
     var shuffle: Bool { queue.shuffle }
 
     var positionMs: Int {
+        if widget != nil { return widgetPositionMs }
         guard !resolving, player.currentItem != nil else { return 0 }
         let s = CMTimeGetSeconds(player.currentTime())
         return s.isFinite ? Int(max(0, s) * 1000) : 0
@@ -62,10 +66,8 @@ final class SCPlayer: NSObject {
 
     func stop() {
         generation += 1
+        clearBackend()
         resolving = false
-        player.pause()
-        player.replaceCurrentItem(with: nil)
-        statusObservation = nil
         queue = SCQueue(tracks: [])
         collection = nil
         desiredPlaying = false
@@ -74,6 +76,7 @@ final class SCPlayer: NSObject {
 
     func pause() {
         desiredPlaying = false
+        widget?.pause()
         player.pause()
         publish()
     }
@@ -81,6 +84,7 @@ final class SCPlayer: NSObject {
     func resume() {
         guard isActive else { return }
         desiredPlaying = true
+        if let widget { widget.play(); publish(); return }
         if player.currentItem == nil && !resolving { load() } else { player.play(); publish() }
     }
 
@@ -97,6 +101,12 @@ final class SCPlayer: NSObject {
     }
 
     func seek(ms: Int) {
+        if let widget {
+            widgetPositionMs = min(max(0, ms), current?.durationMs ?? 0)
+            widget.seek(ms: widgetPositionMs)
+            publish()
+            return
+        }
         guard player.currentItem != nil else { return }
         let target = CMTime(seconds: Double(ms) / 1000, preferredTimescale: 1000)
         player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
@@ -113,12 +123,23 @@ final class SCPlayer: NSObject {
 
     // MARK: loading
 
+    private func clearBackend() {
+        widget?.stop()
+        widget = nil
+        widgetPositionMs = 0
+        statusObservation = nil
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver); self.endObserver = nil }
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+    }
+
     private func load() {
         guard let track = queue.current else { return }
         generation += 1
         let gen = generation
         resolving = true
-        player.pause()
+        clearBackend()
+        if track.needsWidget { beginWidget(track, generation: gen); return }
         publish()
         Task { [weak self] in
             guard let self else { return }
@@ -126,12 +147,38 @@ final class SCPlayer: NSObject {
                 let url: URL
                 if let cached = self.urlCache[track.id] { url = cached } else { url = try await self.resolver(track) }
                 guard gen == self.generation else { return }
+                self.urlCache[track.id] = url
                 self.begin(url, for: track)
             } catch {
                 guard gen == self.generation else { return }
                 self.failed(track, error: error)
             }
         }
+    }
+
+    private func beginWidget(_ track: SCTrack, generation gen: Int) {
+        let embedded = makeWidget()
+        widget = embedded
+        embedded.onEvent = { [weak self] event in
+            guard let self, self.generation == gen else { return }
+            switch event {
+            case .ready: self.resolving = false; self.publish()
+            case .playing(let playing):
+                self.desiredPlaying = playing
+                self.publish()
+            case .progress(let ms):
+                self.widgetPositionMs = min(max(ms, 0), track.durationMs)
+                if ms > 0 { self.failures = 0 }
+                self.onTick?()
+            case .finished:
+                self.desiredPlaying = true
+                self.next()
+            case .failed: self.failed(track, error: SCError.notPlayable)
+            }
+        }
+        embedded.load(track)
+        if !desiredPlaying { embedded.pause() }
+        publish()
     }
 
     private func begin(_ url: URL, for track: SCTrack) {
@@ -146,7 +193,10 @@ final class SCPlayer: NSObject {
         }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.next() }
+            Task { @MainActor in
+                guard let self, self.player.currentItem === item else { return }
+                self.next()
+            }
         }
         player.replaceCurrentItem(with: item)
         if desiredPlaying { player.play() }
@@ -165,22 +215,27 @@ final class SCPlayer: NSObject {
 
     private func halt() {
         desiredPlaying = false
+        widget?.pause()
         player.pause()
         publish()
     }
 
     private func finish() {
         desiredPlaying = false
+        widget?.pause()
+        widget?.seek(ms: 0)
+        widgetPositionMs = 0
         player.pause()
         player.seek(to: .zero)
         publish()
     }
 
     private func prefetchNext() {
-        guard let nxt = queue.next, urlCache[nxt.id] == nil, nxt.isPlayable else { return }
+        guard let nxt = queue.next, urlCache[nxt.id] == nil, nxt.isPlayable, !nxt.needsWidget else { return }
+        let gen = generation
         Task { [weak self] in
             guard let self, let url = try? await self.resolver(nxt) else { return }
-            self.urlCache[nxt.id] = url
+            if self.generation == gen { self.urlCache[nxt.id] = url }
         }
     }
 

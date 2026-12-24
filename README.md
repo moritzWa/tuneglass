@@ -26,7 +26,9 @@ Tuneglass plays your SoundCloud playlists, albums and Likes in its own player, s
 
 To connect, keep a signed-in soundcloud.com tab open in Chrome and open Tuneglass. macOS asks once whether Tuneglass may control Chrome. Tuneglass reads your session from that tab, keeps it in the Keychain and renews it the same way (SoundCloud sessions last 24 hours; without a fresh one, public playlists and Likes still play). Connect or disconnect from the Tuneglass menu. Chrome needs View > Developer > Allow JavaScript from Apple Events turned on.
 
-This uses SoundCloud's web API, not an official one: SoundCloud only gives API keys to Artist Pro subscribers, and the web API can change without notice. There is no like button for SoundCloud tracks yet.
+Ordinary MP3/AAC streams use AVPlayer. Encrypted-only tracks use SoundCloud's official widget in a private in-app WebKit player, without opening Chrome or importing your browser cookies. SoundCloud and macOS handle the licenses and decryption. The wrapper is served only on a temporary loopback port and closes with the player. Blocked tracks and previews remain excluded.
+
+Library metadata uses SoundCloud's web API, which can change without notice; encrypted playback uses its official Widget API. There is no like button for SoundCloud tracks yet.
 
 The panel follows whatever is playing. If SoundCloud plays in a Chrome tab (not in Tuneglass), it shows that track and Space, ←/→ press the page's play, previous and next buttons; seek and shuffle are not available there.
 
@@ -45,11 +47,15 @@ The Spotify code sits behind the `MusicService` protocol in `Sources/Service.swi
 
 ```sh
 sh scripts/test.sh            # model tests
+sh scripts/test-player.sh     # offline widget/native queue and source-switching tests
+sh scripts/test-navigation.sh # full-library keyboard navigation tests
 sh scripts/build.sh --release # build/tuneglass
 sh scripts/install.sh         # package, sign and install /Applications/Tuneglass.app
 ```
 
 Needs macOS 26 (Liquid Glass) and the Xcode command line tools. `TUNEGLASS_FIXTURE=1` launches with fake data and no Spotify, for layout checks.
+
+The opt-in `scripts/test-widget-live.py --allow-host-test TRACK_ID DURATION_MS` tests an authorized library track through the real official widget. It creates a temporary test app, mutes output for the test, restores the original mute state, and never replaces installed Tuneglass. DRM playback needs physical-Mac validation: the test VM's WebKit player failed where the physical Mac succeeded.
 
 `mockup/index.html` is the original clickable HTML design.
 

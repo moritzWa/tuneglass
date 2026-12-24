@@ -33,6 +33,8 @@ final class PlayerModel: ObservableObject {
     private var messageTask: Task<Void, Never>?
     let sc = SoundCloudService()
     let scPlayer = SCPlayer()
+    var loadSoundCloudTracks: (MusicCollection) async throws -> [SCTrack] = { _ in throw SCError.notConnected }
+    private var playRequest = 0
     @Published var scCollections: [MusicCollection] = PlayerModel.loadSC()
     @Published var scConnected = false
     private var activeSource: Source = .spotify
@@ -60,6 +62,7 @@ final class PlayerModel: ObservableObject {
         collections = Self.cachedCollections()
         scConnected = sc.isConnected
         scPlayer.resolver = { [sc] track in try await sc.streamURL(for: track) }
+        loadSoundCloudTracks = { [sc] collection in try await sc.tracks(for: collection) }
         scPlayer.onChange = { [weak self] in self?.scChanged() }
         scPlayer.onTick = { [weak self] in self?.scTick() }
         scPlayer.onError = { [weak self] text in self?.flash(text) }
@@ -364,6 +367,7 @@ final class PlayerModel: ObservableObject {
     }
 
     func play(_ c: MusicCollection) {
+        playRequest += 1
         mru = Recents.record(c.id, in: mru)
         usage.record(c.id)
         pauseBrowserTab()
@@ -416,17 +420,22 @@ final class PlayerModel: ObservableObject {
 
     private func playSoundCloud(_ c: MusicCollection) {
         guard sc.isConnected else { flash(SCError.notConnected.errorDescription ?? "Connect SoundCloud"); return }
+        let request = playRequest
         quietUntil = Date().addingTimeInterval(4)
         Task {
+            guard request == playRequest else { return }
             try? await service.pause()
+            guard request == playRequest else { return }
             do {
-                let playable = try await sc.tracks(for: c).filter(\.isPlayable)
+                let playable = try await loadSoundCloudTracks(c).filter(\.isPlayable)
+                guard request == playRequest else { return }
                 guard !playable.isEmpty else { flash("Nothing playable in \(c.name)"); quietUntil = .distantPast; return }
                 activeSource = .soundcloud
                 scPlayer.start(c, tracks: playable)
                 nowPlaying = scPlayer.nowPlaying()
                 liked = false
             } catch {
+                guard request == playRequest else { return }
                 flash((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
             }
             quietUntil = .distantPast
@@ -474,6 +483,7 @@ final class PlayerModel: ObservableObject {
     }
 
     func disconnectSoundCloud() {
+        playRequest += 1
         if activeSource == .soundcloud { activeSource = .spotify; scPlayer.stop(); nowPlaying = nil }
         sc.disconnect()
         scConnected = false
