@@ -33,6 +33,7 @@ struct SCTrack: Decodable, Hashable {
     let media: SCMedia?
     let trackAuthorization: String?
     let policy: String?
+    let secretToken: String?
 
     /// Playlists list most tracks as bare ids; the details come from /tracks?ids=.
     var needsHydration: Bool { title == nil || media == nil }
@@ -50,7 +51,20 @@ struct SCTrack: Decodable, Hashable {
             ?? all.first { $0.format.proto == "hls" && mime($0).contains("mp4a") }
     }
 
-    var isPlayable: Bool { policy != "BLOCK" && transcoding != nil }
+    /// Only SoundCloud's official player handles its encrypted formats; never send these to AVPlayer.
+    var needsWidget: Bool {
+        transcoding == nil && (media?.transcodings ?? []).contains {
+            $0.snipped != true && ["cbc-encrypted-hls", "ctr-encrypted-hls"].contains($0.format.proto)
+        }
+    }
+
+    var isPlayable: Bool { policy != "BLOCK" && policy != "SNIP" && (transcoding != nil || needsWidget) }
+
+    var widgetResourceURL: URL {
+        var url = URLComponents(string: "https://api.soundcloud.com/tracks/\(id)")!
+        if let secretToken { url.queryItems = [URLQueryItem(name: "secret_token", value: secretToken)] }
+        return url.url!
+    }
 
     func artURL(size: Int) -> URL? { scArtworkURL(artworkUrl ?? user?.avatarUrl, size: size) }
 }
