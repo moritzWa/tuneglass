@@ -18,7 +18,7 @@ Volume applies to whatever is playing: Spotify's device volume, Tuneglass's own 
 | --- | --- |
 | Left / Right | Previous / next track |
 | Space | Play / pause |
-| Shift + Up / Down | Volume up / down by 5% (works in the player and while searching) |
+| . / , | Volume up / down by 5% (in the player; in the search box they type normally) |
 | Down | Move into the playlist search (typing a letter or pasting also does) |
 | Up / Down, Enter | Pick and play a playlist (returns to the player) |
 | Esc | Clear search, then back to the player, then hide |

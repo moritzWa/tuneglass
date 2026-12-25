@@ -167,10 +167,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let ready = model.phase == .ready
         let searching = model.searchActive
         switch e.keyCode {
-        case 126 where ready && mods == [.shift]:
-            model.changeVolume(by: Volume.step)
-        case 125 where ready && mods == [.shift]:
-            model.changeVolume(by: -Volume.step)
         case 53:
             if !model.filter.isEmpty { model.filter = "" } else if searching { model.searchActive = false } else { hide() }
         case 36, 76:
@@ -186,6 +182,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             model.next()
         case 49 where ready && !searching && plain:
             model.togglePlay()
+        case _ where ready && !searching && plain && (e.characters == "." || e.characters == ","):
+            // His arrow chord (right Cmd layer) often carries Shift, so the volume keys are plain ADNW keys, not arrows.
+            model.changeVolume(by: e.characters == "." ? Volume.step : -Volume.step)
         default:
             // Keys typed in the few milliseconds before the search field takes focus.
             if ready, searching, !(panel.firstResponder is NSTextView), mods.subtracting(.shift).isEmpty,
