@@ -9,6 +9,8 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
     var loaded: [Int] = []
     var plays = 0, pauses = 0, stops = 0
     var seeks: [Int] = []
+    var volumes: [Int] = []
+    func setVolume(_ percent: Int) { volumes.append(percent) }
     func load(_ track: SCTrack) { loaded.append(track.id) }
     func play() { plays += 1 }
     func pause() { pauses += 1 }
@@ -60,6 +62,12 @@ func fixtureTrack(_ id: Int, native: Bool = false) -> SCTrack {
         widgets[1].onEvent?(.progress(1000))
         player.previous()
         expect(player.current?.id == 1 && widgets.count == 3, "previous returns to queue entry")
+        player.setVolume(40)
+        expect(widgets[2].volumes.last == 40 && player.nowPlaying()?.volume == 40, "volume reaches the widget and the panel state")
+        player.next()
+        expect(widgets.last!.volumes.first == 40, "a new widget starts at the chosen volume")
+        player.previous()
+        player.setVolume(100)
         player.setShuffle(true)
         expect(player.shuffle && player.current?.id == 1, "shuffle keeps current widget track")
         player.setShuffle(false)
@@ -122,7 +130,16 @@ func fixtureTrack(_ id: Int, native: Bool = false) -> SCTrack {
         try? await Task.sleep(nanoseconds: 250_000_000)
         expect(model.scPlayer.current?.id == 42, "last playlist selection wins despite out-of-order responses")
         model.scPlayer.stop()
+        // Shift+Up/Down: the model steps the level of whatever is shown and the Spotify call is debounced
+        let vm = PlayerModel(auth: SpotifyAuth(), service: FixtureService(), fixture: true)
+        await vm.refreshPlayback()
+        expect(vm.nowPlaying?.volume == 60, "fixture reports its volume")
+        for _ in 0..<3 { vm.changeVolume(by: -Volume.step) }
+        expect(vm.nowPlaying?.volume == 45 && vm.message == "Volume 45%", "held key steps locally and shows the level")
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        expect(vm.nowPlaying?.volume == 45, "service received the final level")
         UserDefaults.standard.removeObject(forKey: "scShuffle")
+        UserDefaults.standard.removeObject(forKey: "scVolume")
         print("PASS widget lifecycle, controls, stale events, shuffle, completion and mixed native/widget queue")
     }
 }

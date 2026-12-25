@@ -64,6 +64,7 @@ struct SpotifyDevice: Decodable {
     let name: String
     let type: String
     let isActive: Bool
+    let volumePercent: Int?
 }
 
 struct PlaybackState: Decodable {
@@ -149,6 +150,8 @@ struct NowPlaying: Equatable {
     var deviceName: String?
     var baseProgressMs: Int
     var baseDate: Date
+    /// 0...100 where the source reports it; nil when it cannot be read.
+    var volume: Int?
 
     func progressMs(at date: Date) -> Int {
         guard isPlaying else { return min(baseProgressMs, durationMs) }
@@ -157,7 +160,7 @@ struct NowPlaying: Equatable {
     }
 
     init(source: Source, uri: String, title: String, artist: String, artURL: URL?, durationMs: Int, isPlaying: Bool,
-         shuffle: Bool, contextURI: String?, deviceName: String?, baseProgressMs: Int, baseDate: Date, browserTab: Bool = false) {
+         shuffle: Bool, contextURI: String?, deviceName: String?, baseProgressMs: Int, baseDate: Date, browserTab: Bool = false, volume: Int? = nil) {
         self.source = source
         self.browserTab = browserTab
         self.uri = uri
@@ -171,6 +174,7 @@ struct NowPlaying: Equatable {
         self.deviceName = deviceName
         self.baseProgressMs = baseProgressMs
         self.baseDate = baseDate
+        self.volume = volume
     }
 
     init?(_ s: PlaybackState, now: Date = Date()) {
@@ -186,7 +190,14 @@ struct NowPlaying: Equatable {
         deviceName = s.device?.name
         baseProgressMs = s.progressMs ?? 0
         baseDate = now
+        volume = s.device?.volumePercent
     }
+}
+
+enum Volume {
+    static let step = 5
+
+    static func stepped(_ current: Int, by delta: Int) -> Int { min(max(current + delta, 0), 100) }
 }
 
 /// Plays per collection, for ranking the recent list by how often it is used lately.

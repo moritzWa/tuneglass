@@ -13,6 +13,7 @@ protocol SCEmbeddedPlayback: AnyObject {
     func play()
     func pause()
     func seek(ms: Int)
+    func setVolume(_ percent: Int)
     func stop()
 }
 
@@ -112,6 +113,7 @@ final class SCWidget: NSObject, SCEmbeddedPlayback, WKNavigationDelegate {
     private var timeout: Task<Void, Never>?
     private var activity: NSObjectProtocol?
     private let muted: Bool
+    private var volume = 100
     private var generation = 0
 
     init(muted: Bool = ProcessInfo.processInfo.environment["TUNEGLASS_TEST_MUTE"] != nil) {
@@ -193,6 +195,11 @@ final class SCWidget: NSObject, SCEmbeddedPlayback, WKNavigationDelegate {
         if ready { command("w.seekTo(\(max(0, ms)))") }
     }
 
+    func setVolume(_ percent: Int) {
+        volume = min(max(percent, 0), 100)
+        if ready && !muted { command("w.setVolume(\(volume))") }
+    }
+
     private func command(_ script: String) {
         webView?.evaluateJavaScript(script, completionHandler: nil)
     }
@@ -222,7 +229,7 @@ final class SCWidget: NSObject, SCEmbeddedPlayback, WKNavigationDelegate {
         case "READY":
             onDiagnostic?("Official widget ready")
             ready = true
-            command("w.setVolume(\(muted ? 0 : 100))")
+            command("w.setVolume(\(muted ? 0 : volume))")
             if let pendingSeek { command("w.seekTo(\(pendingSeek))") }
             onEvent?(.ready)
             command(wantedPlaying ? "w.play()" : "w.pause()")

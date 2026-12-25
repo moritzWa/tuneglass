@@ -31,6 +31,8 @@ final class PlayerModel: ObservableObject {
     private var lastLibraryLoad = Date.distantPast
     private var likedCache: [String: Bool] = [:]
     private var messageTask: Task<Void, Never>?
+    private var volumeTask: Task<Void, Never>?
+    private var pendingVolume: Int?
     let sc = SoundCloudService()
     let scPlayer = SCPlayer()
     var loadSoundCloudTracks: (MusicCollection) async throws -> [SCTrack] = { _ in throw SCError.notConnected }
@@ -327,6 +329,42 @@ final class PlayerModel: ObservableObject {
         if np.browserTab { tabCommand(.prev); return }
         if np.source == .soundcloud { scPlayer.previous(); return }
         if np.progressMs(at: Date()) > 3000 { seek(fraction: 0) } else { act({}) { try await self.service.previous() } }
+    }
+
+    /// Volume of whatever the panel shows. Spotify and the Chrome tab get the final level after a short pause so
+    /// a held key sends one request, not thirty.
+    func changeVolume(by delta: Int) {
+        guard let np = nowPlaying else { flash("Nothing playing"); return }
+        guard let current = pendingVolume ?? np.volume else {
+            flash("No volume control on \(np.deviceName ?? "this device")")
+            return
+        }
+        let level = Volume.stepped(current, by: delta)
+        nowPlaying?.volume = level
+        flash("Volume \(level)%")
+        if np.source == .soundcloud && !np.browserTab {
+            scPlayer.setVolume(level)
+            return
+        }
+        pendingVolume = level
+        quietUntil = Date().addingTimeInterval(1.5)
+        volumeTask?.cancel()
+        volumeTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled, let self else { return }
+            if np.browserTab {
+                await ChromeTab.setVolume(level)
+            } else {
+                do { try await self.service.setVolume(level) } catch SpotifyError.restricted {
+                    self.flash("\(np.deviceName ?? "This device") does not allow volume control")
+                } catch { self.handle(error, quiet: false) }
+            }
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            guard !Task.isCancelled else { return }
+            self.pendingVolume = nil
+            self.quietUntil = .distantPast
+            await self.refreshPlayback()
+        }
     }
 
     func seek(fraction: Double) {
