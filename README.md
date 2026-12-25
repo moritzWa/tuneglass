@@ -33,7 +33,7 @@ Ordinary MP3/AAC streams use AVPlayer. Encrypted-only tracks use SoundCloud's of
 
 Library metadata uses SoundCloud's web API, which can change without notice; encrypted playback uses its official Widget API. There is no like button for SoundCloud tracks yet.
 
-The panel follows whatever is playing. If SoundCloud plays in a Chrome tab (not in Tuneglass), it shows that track and Space, ←/→ press the page's play, previous and next buttons; seek and shuffle are not available there.
+The panel follows whatever is playing. If SoundCloud plays in a Chrome tab (not in Tuneglass), it shows that track and Space, ←/→ press the page's play, previous and next buttons, and clicking or dragging the progress bar seeks the page's timeline; shuffle is not available there.
 
 ## How it works
 

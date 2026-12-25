@@ -21,6 +21,11 @@ enum ChromeTab {
         "(function(v){var vol=document.querySelector('.volume'),bg=document.querySelector('.volume__sliderBackground');if(!vol||!bg)return 'noop';var fire=function(el,names){names.forEach(function(n){el.dispatchEvent(new MouseEvent(n,{bubbles:true}))})};fire(vol,['mouseover','mouseenter','mousemove']);var b=bg.getBoundingClientRect(),x=b.x+b.width/2,y=b.y+b.height+4-v*b.height;var ev=function(t,el,buttons){el.dispatchEvent(new MouseEvent(t,{bubbles:true,cancelable:true,clientX:x,clientY:y,button:0,buttons:buttons,view:window}))};ev('mousedown',bg,1);ev('mousemove',document,1);ev('mouseup',document,0);fire(vol,['mouseout','mouseleave']);return 'ok'})(\(Double(percent) / 100))"
     }
 
+    /// Same drag trick as the volume slider, on the timeline: press at the clicked spot, move, release.
+    private static func seekJS(_ fraction: Double) -> String {
+        "(function(f){var w=document.querySelector('.playbackTimeline__progressWrapper');if(!w)return 'noop';var r=w.getBoundingClientRect(),x=r.x+r.width*f,y=r.y+r.height/2;var ev=function(t,el,b){el.dispatchEvent(new MouseEvent(t,{bubbles:true,cancelable:true,clientX:x,clientY:y,button:0,buttons:b,view:window}))};['mouseover','mouseenter','mousemove'].forEach(function(n){ev(n,w,0)});ev('mousedown',w,1);ev('mousemove',document,1);ev('mouseup',document,0);return 'ok'})(\(min(max(fraction, 0), 1)))"
+    }
+
     private static func quoted(_ s: String) -> String {
         s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
     }
@@ -96,6 +101,17 @@ enum ChromeTab {
     static func send(_ c: Command) async -> String? {
         guard chromeRunning else { return nil }
         return await run(sendScript(c))
+    }
+
+    @discardableResult
+    static func seek(fraction: Double) async -> String? {
+        guard chromeRunning else { return nil }
+        let script = tabScript(seekJS(fraction))
+        for attempt in 0..<3 {
+            if attempt > 0 { try? await Task.sleep(nanoseconds: 500_000_000) }
+            if let out = await run(script), out.contains("ok") { return out }
+        }
+        return nil
     }
 
     @discardableResult
