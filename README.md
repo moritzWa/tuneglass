@@ -10,12 +10,15 @@ A small native macOS overlay for Spotify and SoundCloud, with the same glass sty
 2. See what is playing, skip, pause, seek, shuffle or like the track.
 3. Press **Down** to browse the full playlist library with **Up/Down**, or start typing to search. Six rows fit on screen; the list scrolls as you move. Press **Enter** to play.
 
+Volume applies to whatever is playing: Spotify's device volume, Tuneglass's own SoundCloud player, or the volume slider of a SoundCloud tab in Chrome. The new level shows in the top right of the search row. Tuneglass's SoundCloud volume is remembered between launches. Spotify devices that cannot report or set their volume (some phones and speakers) show a short message instead.
+
 **Esc** clears the search, then hides the panel. Clicking another app hides it too.
 
 | Key | Action |
 | --- | --- |
 | Left / Right | Previous / next track |
 | Space | Play / pause |
+| Shift + Up / Down | Volume up / down by 5% (works in the player and while searching) |
 | Down | Move into the playlist search (typing a letter or pasting also does) |
 | Up / Down, Enter | Pick and play a playlist (returns to the player) |
 | Esc | Clear search, then back to the player, then hide |

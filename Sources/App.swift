@@ -167,6 +167,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let ready = model.phase == .ready
         let searching = model.searchActive
         switch e.keyCode {
+        case 126 where ready && mods == [.shift]:
+            model.changeVolume(by: Volume.step)
+        case 125 where ready && mods == [.shift]:
+            model.changeVolume(by: -Volume.step)
         case 53:
             if !model.filter.isEmpty { model.filter = "" } else if searching { model.searchActive = false } else { hide() }
         case 36, 76:

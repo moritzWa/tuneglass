@@ -8,12 +8,17 @@ enum ChromeTab {
 
     static var chromeRunning: Bool { !NSRunningApplication.runningApplications(withBundleIdentifier: "com.google.Chrome").isEmpty }
 
-    private static let readJS = "(function(){try{var ms=navigator.mediaSession;var m=ms&&ms.metadata;if(!m)return '';var w=document.querySelector('.playbackTimeline__progressWrapper');var art=(m.artwork&&m.artwork.length)?m.artwork[0].src:'';return JSON.stringify({t:m.title||'',a:m.artist||'',i:art,p:ms.playbackState==='playing',n:w?Number(w.getAttribute('aria-valuenow')):0,d:w?Number(w.getAttribute('aria-valuemax')):0,u:location.href})}catch(e){return ''}})()"
+    private static let readJS = "(function(){try{var ms=navigator.mediaSession;var m=ms&&ms.metadata;if(!m)return '';var w=document.querySelector('.playbackTimeline__progressWrapper');var vw=document.querySelector('.volume__sliderWrapper');var art=(m.artwork&&m.artwork.length)?m.artwork[0].src:'';return JSON.stringify({t:m.title||'',a:m.artist||'',i:art,p:ms.playbackState==='playing',n:w?Number(w.getAttribute('aria-valuenow')):0,d:w?Number(w.getAttribute('aria-valuemax')):0,u:location.href,v:vw?Number(vw.getAttribute('aria-valuenow')):null})}catch(e){return ''}})()"
 
     private static let stateJS = "(function(){var ms=navigator.mediaSession;if(!ms||!ms.metadata)return '';return ms.playbackState==='playing'?'playing':'paused'})()"
 
     private static func actionJS(_ c: Command) -> String {
         "(function(c){var b=document.querySelector('.playControls__play');var pl=b&&b.classList.contains('playing');var el=null;if(c=='toggle'||(c=='play'&&!pl)||(c=='pause'&&pl))el=b;else if(c=='next')el=document.querySelector('.playControls__next');else if(c=='prev')el=document.querySelector('.playControls__prev');if(el){el.click();return 'ok'}return 'noop'})('\(c.rawValue)')"
+    }
+
+    /// The page's volume slider only reacts to a drag: hover it open, press on the track, move and release.
+    private static func volumeJS(_ percent: Int) -> String {
+        "(function(v){var vol=document.querySelector('.volume'),bg=document.querySelector('.volume__sliderBackground');if(!vol||!bg)return 'noop';var fire=function(el,names){names.forEach(function(n){el.dispatchEvent(new MouseEvent(n,{bubbles:true}))})};fire(vol,['mouseover','mouseenter','mousemove']);var b=bg.getBoundingClientRect(),x=b.x+b.width/2,y=b.y+b.height+4-v*b.height;var ev=function(t,el,buttons){el.dispatchEvent(new MouseEvent(t,{bubbles:true,cancelable:true,clientX:x,clientY:y,button:0,buttons:buttons,view:window}))};ev('mousedown',bg,1);ev('mousemove',document,1);ev('mouseup',document,0);fire(vol,['mouseout','mouseleave']);return 'ok'})(\(Double(percent) / 100))"
     }
 
     private static func quoted(_ s: String) -> String {
@@ -38,7 +43,9 @@ enum ChromeTab {
     }
 
     /// Acts on the playing SoundCloud tab, or else the first one with a track loaded (the one the panel shows).
-    private static func sendScript(_ c: Command) -> String {
+    private static func sendScript(_ c: Command) -> String { tabScript(actionJS(c)) }
+
+    private static func tabScript(_ js: String) -> String {
         """
         tell application "Google Chrome"
          set best to missing value
@@ -57,7 +64,7 @@ enum ChromeTab {
           end repeat
          end repeat
          if best is missing value then return "none"
-         return execute best javascript "\(quoted(actionJS(c)))"
+         return execute best javascript "\(quoted(js))"
         end tell
         """
     }
@@ -89,5 +96,17 @@ enum ChromeTab {
     static func send(_ c: Command) async -> String? {
         guard chromeRunning else { return nil }
         return await run(sendScript(c))
+    }
+
+    @discardableResult
+    static func setVolume(_ percent: Int) async -> String? {
+        guard chromeRunning else { return nil }
+        let script = tabScript(volumeJS(min(max(percent, 0), 100)))
+        // Chrome sometimes drops a script that arrives right after another one.
+        for attempt in 0..<3 {
+            if attempt > 0 { try? await Task.sleep(nanoseconds: 500_000_000) }
+            if let out = await run(script), out.contains("ok") { return out }
+        }
+        return nil
     }
 }

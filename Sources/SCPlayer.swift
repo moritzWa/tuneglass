@@ -27,6 +27,7 @@ final class SCPlayer: NSObject {
     private var timeObserver: Any?
     private var infoArtworkID = 0
     private var shufflePreference = UserDefaults.standard.bool(forKey: "scShuffle")
+    private(set) var volume = UserDefaults.standard.object(forKey: "scVolume") as? Int ?? 100
 
     var current: SCTrack? { queue.current }
     var isActive: Bool { current != nil }
@@ -43,6 +44,7 @@ final class SCPlayer: NSObject {
     override init() {
         super.init()
         player.isMuted = ProcessInfo.processInfo.environment["TUNEGLASS_TEST_MUTE"] != nil
+        player.volume = Float(volume) / 100
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 2, preferredTimescale: 1), queue: .main) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.isActive else { return }
@@ -114,6 +116,13 @@ final class SCPlayer: NSObject {
         }
     }
 
+    func setVolume(_ percent: Int) {
+        volume = min(max(percent, 0), 100)
+        UserDefaults.standard.set(volume, forKey: "scVolume")
+        player.volume = Float(volume) / 100
+        widget?.setVolume(volume)
+    }
+
     func setShuffle(_ on: Bool) {
         shufflePreference = on
         UserDefaults.standard.set(on, forKey: "scShuffle")
@@ -159,6 +168,7 @@ final class SCPlayer: NSObject {
     private func beginWidget(_ track: SCTrack, generation gen: Int) {
         let embedded = makeWidget()
         widget = embedded
+        embedded.setVolume(volume)
         embedded.onEvent = { [weak self] event in
             guard let self, self.generation == gen else { return }
             switch event {
@@ -245,7 +255,7 @@ final class SCPlayer: NSObject {
         guard let t = current else { return nil }
         return NowPlaying(source: .soundcloud, uri: "soundcloud:track:\(t.id)", title: t.title ?? "Untitled", artist: t.artist,
                           artURL: t.artURL(size: 500), durationMs: t.durationMs, isPlaying: desiredPlaying, shuffle: queue.shuffle,
-                          contextURI: collection?.id, deviceName: "SoundCloud", baseProgressMs: positionMs, baseDate: now)
+                          contextURI: collection?.id, deviceName: "SoundCloud", baseProgressMs: positionMs, baseDate: now, volume: volume)
     }
 
     private func publish() {

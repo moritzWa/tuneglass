@@ -211,6 +211,8 @@ struct SCTabState: Decodable, Equatable {
     let n: Double?
     let d: Double?
     let u: String?
+    /// Volume slider of the page, 0...1.
+    var v: Double? = nil
 
     /// One JSON object per line, as printed by the tab script.
     static func parse(_ text: String) -> [SCTabState] {
@@ -233,5 +235,6 @@ extension NowPlaying {
         self.init(source: .soundcloud, uri: "soundcloud:tab:\(title)", title: title, artist: s.a ?? "",
                   artURL: s.i.flatMap { URL(string: $0) }, durationMs: max(duration, 1), isPlaying: s.p ?? false, shuffle: false,
                   contextURI: nil, deviceName: "Chrome", baseProgressMs: Int(max(s.n ?? 0, 0) * 1000), baseDate: now, browserTab: true)
+        volume = s.v.map { Int((min(max($0, 0), 1) * 100).rounded()) }
     }
 }

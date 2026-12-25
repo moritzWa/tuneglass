@@ -266,6 +266,13 @@ struct ModelTests {
         check(Following.pick(spotify: spPause, tab: tabPaused, lastStarted: .spotify, shownTab: true) == .tab && Following.pick(spotify: spPause, tab: tabPaused, lastStarted: .soundcloud, shownTab: false) == .spotify, "both paused: keep what was shown")
         check(Following.pick(spotify: nil, tab: tabPaused, lastStarted: .spotify, shownTab: false) == .tab && Following.pick(spotify: nil, tab: nil, lastStarted: .spotify, shownTab: true) == .spotify, "no spotify device: show a paused tab, nothing at all falls back to spotify")
 
+        // volume: Spotify reports it on the device, a tab on its slider (0...1); steps clamp to 0...100
+        let withVolume = try spotifyDecoder.decode(PlaybackState.self, from: Data("{\"is_playing\":true,\"device\":{\"id\":\"d\",\"name\":\"M\",\"type\":\"Computer\",\"is_active\":true,\"volume_percent\":35},\"item\":{\"uri\":\"spotify:track:1\",\"name\":\"s\",\"duration_ms\":1000}}".utf8))
+        check(NowPlaying(withVolume)?.volume == 35 && NowPlaying(state)?.volume == nil, "spotify volume comes from the device, nil when not reported")
+        let tabVolume = SCTabState.parse("{\"t\":\"T\",\"v\":0.53}")
+        check(NowPlaying(tab: tabVolume[0])?.volume == 53 && NowPlaying(tab: tabs[1])?.volume == nil, "tab volume is its slider in percent")
+        check(Volume.stepped(98, by: 5) == 100 && Volume.stepped(3, by: -5) == 0 && Volume.stepped(50, by: -5) == 45, "volume steps clamp to 0 and 100")
+
         print("model tests passed")
     }
 }

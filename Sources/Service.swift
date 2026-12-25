@@ -14,6 +14,7 @@ protocol MusicService: AnyObject {
     func previous() async throws
     func seek(ms: Int) async throws
     func setShuffle(_ on: Bool) async throws
+    func setVolume(_ percent: Int) async throws
     func isLiked(uri: String) async throws -> Bool
     func setLiked(uri: String, _ liked: Bool) async throws
 }
@@ -179,6 +180,10 @@ final class SpotifyService: MusicService {
     func seek(ms: Int) async throws { try await send("PUT", "/me/player/seek", query: ["position_ms": String(ms)]) }
     func setShuffle(_ on: Bool) async throws { try await send("PUT", "/me/player/shuffle", query: ["state": on ? "true" : "false"]) }
 
+    func setVolume(_ percent: Int) async throws {
+        try await send("PUT", "/me/player/volume", query: ["volume_percent": String(min(max(percent, 0), 100))])
+    }
+
     func isLiked(uri: String) async throws -> Bool {
         let flags: [Bool] = try await get("/me/library/contains", query: ["uris": uri])
         return flags.first ?? false
@@ -198,13 +203,14 @@ final class FixtureService: MusicService {
     private var playing = true
     private var progress = 131_000
     private var shuffle = false
+    private var volume = 60
     private var likedSet = Set<String>()
 
     func playbackState() async throws -> PlaybackState? {
         let t = tracks[index]
         let json = """
         {"is_playing":\(playing),"progress_ms":\(progress),"shuffle_state":\(shuffle),
-         "context":{"type":"playlist","uri":"\(context)"},"device":{"id":"fx","name":"Fixture","type":"Computer","is_active":true},
+         "context":{"type":"playlist","uri":"\(context)"},"device":{"id":"fx","name":"Fixture","type":"Computer","is_active":true,"volume_percent":\(volume)},
          "item":{"uri":"spotify:track:fx\(index)","name":"\(t.0)","duration_ms":\(t.2),"artists":[{"name":"\(t.1)"}],"album":{"name":"Fixture","images":[]}}}
         """
         return try spotifyDecoder.decode(PlaybackState.self, from: Data(json.utf8))
@@ -227,6 +233,7 @@ final class FixtureService: MusicService {
     func previous() async throws { index = (index + tracks.count - 1) % tracks.count; progress = 0 }
     func seek(ms: Int) async throws { progress = ms }
     func setShuffle(_ on: Bool) async throws { shuffle = on }
+    func setVolume(_ percent: Int) async throws { volume = percent }
     func isLiked(uri: String) async throws -> Bool { likedSet.contains(uri) }
     func setLiked(uri: String, _ liked: Bool) async throws { if liked { likedSet.insert(uri) } else { likedSet.remove(uri) } }
 }
