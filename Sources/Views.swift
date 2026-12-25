@@ -97,25 +97,37 @@ struct ProgressBar: View {
     var canSeek = true
     let seek: (Double) -> Void
     @State private var hover = false
+    @State private var scrub: Double?
+
+    private static func fraction(_ x: CGFloat, width: CGFloat) -> Double {
+        Double(min(max(x / max(width, 1), 0), 1))
+    }
 
     private func fmt(_ ms: Int) -> String { String(format: "%d:%02d", ms / 60000, (ms / 1000) % 60) }
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 0.25, paused: !np.isPlaying)) { ctx in
-            let p = np.progressMs(at: ctx.date)
+            let p: Int = scrub.map { Int($0 * Double(np.durationMs)) } ?? np.progressMs(at: ctx.date)
             HStack(spacing: 10) {
                 Text(fmt(p)).frame(width: 34, alignment: .leading)
                 GeometryReader { geo in
-                    let h: CGFloat = hover && canSeek ? 6 : 4
+                    let h: CGFloat = (hover || scrub != nil) && canSeek ? 6 : 4
                     ZStack(alignment: .leading) {
                         Capsule().fill(Color.primary.opacity(0.1))
                         Capsule().fill(Color.primary).frame(width: geo.size.width * CGFloat(p) / CGFloat(np.durationMs))
                     }
                     .frame(height: h).frame(maxHeight: .infinity)
                     .contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 0).onEnded { if canSeek { seek($0.location.x / geo.size.width) } })
+                    .gesture(DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            if canSeek { scrub = Self.fraction(value.location.x, width: geo.size.width) }
+                        }
+                        .onEnded { value in
+                            scrub = nil
+                            if canSeek { seek(Self.fraction(value.location.x, width: geo.size.width)) }
+                        })
                 }
-                .frame(height: 14)
+                .frame(height: 18)
                 Text(fmt(np.durationMs)).frame(width: 34, alignment: .trailing)
             }
             .font(.system(size: 11).monospacedDigit()).foregroundStyle(.tertiary)
@@ -198,7 +210,7 @@ struct PlayerView: View {
             .padding(.top, 2)
 
             Group {
-                if let np { ProgressBar(np: np, canSeek: !np.browserTab, seek: model.seek(fraction:)) } else { Color.clear.frame(height: 14) }
+                if let np { ProgressBar(np: np, seek: model.seek(fraction:)) } else { Color.clear.frame(height: 14) }
             }
             .padding(.top, 14)
 

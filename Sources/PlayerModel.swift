@@ -200,10 +200,14 @@ final class PlayerModel: ObservableObject {
     }
 
     private func tabCommand(_ command: ChromeTab.Command, optimistic: () -> Void = {}) {
+        tabAction({ await ChromeTab.send(command) }, optimistic: optimistic)
+    }
+
+    private func tabAction(_ action: @escaping () async -> Void, optimistic: () -> Void = {}) {
         optimistic()
         quietUntil = Date().addingTimeInterval(1.5)
         Task {
-            await ChromeTab.send(command)
+            await action()
             try? await Task.sleep(nanoseconds: 900_000_000)
             quietUntil = .distantPast
             await refreshPlayback()
@@ -368,8 +372,12 @@ final class PlayerModel: ObservableObject {
     }
 
     func seek(fraction: Double) {
-        guard let np = nowPlaying, !np.browserTab else { return }
+        guard let np = nowPlaying else { return }
         let ms = Int(Double(np.durationMs) * min(max(fraction, 0), 1))
+        if np.browserTab {
+            tabAction({ await ChromeTab.seek(fraction: fraction) }, optimistic: { self.nowPlaying?.baseProgressMs = ms; self.nowPlaying?.baseDate = Date() })
+            return
+        }
         if np.source == .soundcloud {
             nowPlaying?.baseProgressMs = ms
             nowPlaying?.baseDate = Date()
